@@ -1,0 +1,12 @@
+# local only, never committed
+.claude/
+CLAUDE.md
+.env
+.sandbox/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+dist/

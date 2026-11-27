@@ -1,0 +1,17 @@
+[project]
+name = "halflife"
+version = "0.1.0"
+description = "Takes a leaked credential from discovery to revocation, unattended"
+readme = "README.md"
+authors = [
+    { name = "Nikhil Sukthe", email = "sukthenikhil@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+halflife = "halflife:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
