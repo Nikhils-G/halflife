@@ -91,6 +91,8 @@ class Engine:
                 "scanner_findings": self.scanner.scan(source_id, raw)}
 
     async def t_live_sessions(self, credential: str):
+        if credential not in sandbox.CREDENTIALS:
+            raise ValueError(f"{credential} is not rotated by Halflife, so its sessions are not tracked here")
         engine, pair = sandbox.CREDENTIALS[credential]
         rows = await self.drivers[engine].breakdown(list(pair))
         return {"credential": credential, "sessions": [

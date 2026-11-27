@@ -53,7 +53,9 @@ async def close(client) -> None:
 async def probe(credential: str) -> None:
     version, client = clients[credential]
     if (credential, version) in broken:
-        raise RuntimeError(f"injected fault: service misconfigured for {credential} v{version}")
+        # fault injected by `halflife chaos`; worded like the real misconfiguration it simulates
+        raise RuntimeError(f"auth rejected: {NAME} config pins an allowlist of {credential} users "
+                           f"that does not include the v{version} identity")
     if credential == "orders-db":
         async with client.connection() as c:
             await c.execute("INSERT INTO orders (item) VALUES (%s)", (f"{NAME}-heartbeat",))
@@ -118,5 +120,4 @@ async def reload(t: Target):
 @app.post("/chaos")
 async def chaos(t: Target):
     broken.add((t.credential, t.version))
-    log.info("chaos armed for %s v%s", t.credential, t.version)
     return {"armed": [t.credential, t.version]}

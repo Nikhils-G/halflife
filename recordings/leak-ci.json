@@ -1,0 +1,168 @@
+[
+ {
+  "role": "assistant",
+  "content": "I'll start by reading the source to verify the scanner finding.",
+  "tool_calls": [
+   {
+    "id": "call-f188bf8a-add8-419c-b3a1-3047a8ffb238",
+    "type": "function",
+    "function": {
+     "name": "read_source",
+     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"Verify the live_leak finding and evidence for orders-db@v1\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Confirmed: a live leak of \u27e6orders-db@v1\u27e7 in a CI log. Now checking the inventory and who actually uses the key.",
+  "tool_calls": [
+   {
+    "id": "call-4dcce744-e0aa-4513-a9c0-d6575552693d",
+    "type": "function",
+    "function": {
+     "name": "list_inventory",
+     "arguments": "{\"reason\":\"Find owner, tier and consumers on record for orders-db\"}"
+    }
+   },
+   {
+    "id": "call-ee703229-2724-46a2-ad9b-cdd32bd0944b",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Determine which services are actually using orders-db@v1 right now\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Live sessions show a third consumer, `cron`, that the inventory doesn't list \u2014 I'll roll all three. Preparing the rotation first.",
+  "tool_calls": [
+   {
+    "id": "call-42e92f7a-6964-47b3-a479-6343f2794327",
+    "type": "function",
+    "function": {
+     "name": "prepare_rotation",
+     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Create orders-db@v2 so consumers can move off the leaked v1 key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Now rolling each consumer, one at a time.",
+  "tool_calls": [
+   {
+    "id": "call-e430f6c6-009f-4cf1-82e7-b9e7205be705",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront from leaked v1 to v2\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-d3917813-a4fb-436c-a555-21edc1b757d1",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker from leaked v1 to v2\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-219598fa-8247-461e-9271-8dbca4e82dbf",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"Move cron (live session, not in inventory) from leaked v1 to v2\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "All three consumers are on v2. Verifying nothing still uses v1 before revoking.",
+  "tool_calls": [
+   {
+    "id": "call-08e3615e-16de-453f-8983-3e2ecf98f51f",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Confirm no live session remains on orders-db@v1 before revoking\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-f349eced-be5d-4c18-b48b-5ed0af5b6713",
+    "type": "function",
+    "function": {
+     "name": "revoke",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"All consumers on v2; kill the leaked v1 key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "v1 is dead. Now scrubbing the secret from the CI log and closing out the incident.",
+  "tool_calls": [
+   {
+    "id": "call-f863deba-40c5-4875-b1c3-12a73b41633f",
+    "type": "function",
+    "function": {
+     "name": "redact_source",
+     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"Remove the leaked orders-db credential from the public CI log\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-94f7b8ea-3fb1-46c6-bfc3-078d1dee1c07",
+    "type": "function",
+    "function": {
+     "name": "file_incident",
+     "arguments": "{\"title\":\"Live orders-db credential leaked in CI log ci-4471\",\"summary\":\"Scanner finding ev_1 confirmed a live leak of orders-db@v1 in ci-4471 (integration-tests env dump, debug=true, artifacts uploaded to public bucket ci-artifacts with 90-day retention). Rotated: prepared orders-db@v2, rolled storefront, worker and cron (cron had a live session but was missing from the inventory record) onto v2, verified no sessions remained on v1, then revoked v1 (proved dead). Source ci-4471 redacted. Follow-ups: cron should be added to orders-db consumers_on_record; CI debug env dumping should be disabled and the public artifact bucket reviewed for other leaked secrets.\",\"reason\":\"Record the leak, rotation and follow-ups for the tracker\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-efa4da90-0148-490e-ba56-ee06397fd78a",
+    "type": "function",
+    "function": {
+     "name": "notify_owner",
+     "arguments": "{\"credential\":\"orders-db\",\"message\":\"orders-db@v1 was exposed in CI log ci-4471 (debug env dump, uploaded to public bucket ci-artifacts). It has been rotated to orders-db@v2 and revoked (proved dead); storefront, worker and cron are all on v2 and healthy. Note: cron was using the key but is not listed in consumers_on_record \u2014 please add it. Also worth disabling debug env dumps in CI and checking the public artifact bucket for other secrets. Incident INC-001.\",\"reason\":\"Inform payments-team of the rotation and the inventory gap\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Confirmed live leak of \u27e6orders-db@v1\u27e7 in ci-4471, rotated to \u27e6orders-db@v2\u27e7, moved storefront, worker and cron (a live consumer missing from the inventory) onto the new key, then revoked v1 with proof it is dead. The source was redacted, incident INC-001 filed, and payments-team notified including the inventory gap and the CI debug-dump/public-artifact follow-ups."
+ }
+]

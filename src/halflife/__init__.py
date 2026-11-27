@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from halflife!")
+"""Halflife: takes a leaked credential from discovery to revocation, unattended."""

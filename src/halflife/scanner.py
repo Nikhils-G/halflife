@@ -41,9 +41,14 @@ class Scanner:
                     findings.append({"kind": "dead_key", "key": f"{cred}@v{v}", "source_id": source_id,
                                      "note": "this version is already revoked; nothing to rotate"})
                 else:
-                    ev_id = f"ev_{next(self._ids)}"
-                    ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id))
-                    self.evidence[ev_id] = ev
+                    # same leak seen again (alert, then the agent reading it): keep one evidence id
+                    ev = next((e for e in self.evidence.values()
+                               if (e.credential, e.version, e.source_id) == (cred, v, source_id)), None)
+                    if ev is None:
+                        ev_id = f"ev_{next(self._ids)}"
+                        ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id))
+                        self.evidence[ev_id] = ev
+                    ev_id = ev.id
                     findings.append({"kind": "live_leak", "evidence_id": ev_id, "key": f"{cred}@v{v}",
                                      "source_id": source_id})
                 break
