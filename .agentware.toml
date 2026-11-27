@@ -1,0 +1,3 @@
+track = "developer-workflow"
+name = "Halflife"
+pitch = "Takes a leaked credential from found to revoked-and-proven-dead with zero downtime, unattended, and stops and escalates when it can't do that safely."

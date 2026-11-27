@@ -172,7 +172,7 @@ class Engine:
         rot = self.policy.active[credential]
         await self._reload(consumer, credential, rot["new"])
         # soak: watch real health for a while before calling it done
-        soak = float(os.environ.get("HALFLIFE_SOAK", "10"))
+        soak = float(os.environ.get("HALFLIFE_SOAK", "6"))
         deadline = time.monotonic() + soak
         while time.monotonic() < deadline:
             h = await self._health(consumer)

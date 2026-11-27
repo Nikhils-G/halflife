@@ -94,6 +94,8 @@ class LLM:
         self.step = 0
         self.cost_inr = 0.0
         if mode != "replay":
+            if not os.environ.get("LLM_API_KEY"):
+                raise SystemExit("LLM_API_KEY is not set. Add a key to .env, or use --mode replay (no key, no cost).")
             self.client = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://api.sarvam.ai/v2"),
                                       api_key=os.environ["LLM_API_KEY"], timeout=60, max_retries=0)
 
