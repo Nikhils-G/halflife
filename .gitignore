@@ -1,6 +1,7 @@
 # local only, never committed
 .claude/
 CLAUDE.md
+prep/
 .env
 .sandbox/
 
