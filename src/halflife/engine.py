@@ -1,0 +1,250 @@
+"""The tools the agent can call, and the one door they all go through: Engine.call.
+
+call() = policy check -> run as a kill-switch task -> audit event, with the result redacted
+before the model sees it. Rotation steps are deterministic code; the model decides *what* to do,
+never *how* a credential is changed.
+"""
+import asyncio
+import itertools
+import json
+import os
+import time
+
+import httpx
+
+from . import sandbox
+from .drivers import PostgresDriver, ValkeyDriver
+from .safety.policy import Policy
+from .secret_store import SANDBOX
+
+SOURCES = SANDBOX / "sources"
+SOAK_SECONDS = float(os.environ.get("HALFLIFE_SOAK", "10"))
+
+
+def _label(credential: str, version: int) -> str:
+    return f"{credential}@v{version}"
+
+
+class Engine:
+    def __init__(self, store, scanner, redactor, kill, log):
+        self.store, self.scanner, self.redact, self.kill, self.log = store, scanner, redactor, kill, log
+        rot = sandbox.rotators()
+        self.drivers = {"postgres": PostgresDriver(rot["postgres"]), "valkey": ValkeyDriver(rot["valkey"])}
+        self.policy = Policy(sandbox.INVENTORY, scanner, store, kill, redactor)
+        self.http = httpx.AsyncClient(timeout=15)
+        self._calls = itertools.count(1)
+        self.incidents = itertools.count(1)
+
+    # ---------------------------------------------------------------- the one door
+    async def call(self, tool: str, args: dict) -> dict:
+        args = dict(args)
+        reason = str(args.pop("reason", ""))
+        call_id = next(self._calls)
+        self.log.emit("tool.pending", call=call_id, tool=tool, args=args, reason=reason)
+        decision = self.policy.check(tool, args)
+        self.log.emit("policy.decision", call=call_id, tool=tool, verdict=decision.verdict,
+                      rule=decision.rule, detail=decision.detail)
+        if decision.verdict == "block":
+            self.log.emit("tool.blocked", call=call_id, tool=tool, rule=decision.rule)
+            return {"blocked": decision.rule, "detail": decision.detail}
+        if decision.verdict == "escalate":
+            await self._page_human(decision.detail, args.get("credential"))
+            self.log.emit("tool.escalated", call=call_id, tool=tool, rule=decision.rule)
+            return {"escalated": decision.rule, "detail": decision.detail + " (a human was paged)"}
+        handler = getattr(self, f"t_{tool}")
+        started = time.monotonic()
+        try:
+            result = await self.kill.run(handler(**args))
+        except asyncio.CancelledError:
+            self.log.emit("tool.cancelled", call=call_id, tool=tool, reason=self.kill.reason)
+            raise
+        except TypeError as e:  # wrong arguments from the model
+            result = {"error": f"bad arguments: {e}"}
+        except Exception as e:  # tool failure: report it, let the agent decide
+            result = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+        result = json.loads(self.redact(json.dumps(result, default=str)))
+        self.log.emit("tool.done" if "error" not in result else "tool.failed", call=call_id, tool=tool,
+                      result=result, ms=round((time.monotonic() - started) * 1000))
+        return result
+
+    # ---------------------------------------------------------------- read tools
+    async def t_list_inventory(self):
+        out = []
+        for name, meta in sandbox.INVENTORY.items():
+            entry = {"credential": name, "tier": meta["tier"], "owner": meta["owner"],
+                     "consumers_on_record": meta["consumers"]}
+            if name in sandbox.CREDENTIALS:
+                entry["current_key"] = _label(name, self.store.current_version(name))
+            out.append(entry)
+        return {"credentials": out, "services": list(sandbox.SERVICES)}
+
+    def _source_path(self, source_id: str):
+        matches = [p for p in SOURCES.glob("*/*") if p.stem == source_id]
+        if not matches:
+            raise ValueError(f"unknown source_id {source_id!r} (only registered sources can be read)")
+        return matches[0]
+
+    async def t_read_source(self, source_id: str):
+        path = self._source_path(source_id)
+        raw = path.read_text()
+        return {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:],
+                "scanner_findings": self.scanner.scan(source_id, raw)}
+
+    async def t_live_sessions(self, credential: str):
+        engine, pair = sandbox.CREDENTIALS[credential]
+        rows = await self.drivers[engine].breakdown(list(pair))
+        return {"credential": credential, "sessions": [
+            {"key": self._key_for_identity(credential, ident), "client": client, "count": n} for ident, client, n in rows]}
+
+    def _key_for_identity(self, credential: str, identity: str) -> str:
+        for v in range(self.store.current_version(credential), 0, -1):
+            if self.store.read(credential, v)["identity"] == identity:
+                return _label(credential, v)
+        return f"{credential}@unknown"
+
+    async def t_health(self, consumer: str):
+        return await self._health(consumer)
+
+    async def _health(self, consumer: str) -> dict:
+        port = sandbox.SERVICES[consumer]
+        r = await self.http.get(f"http://127.0.0.1:{port}/health")
+        return r.json()
+
+    async def t_service_logs(self, consumer: str, lines: int = 30):
+        if consumer not in sandbox.SERVICES:
+            raise ValueError(f"unknown service {consumer}")
+        path = SANDBOX / "logs" / f"{consumer}.log"
+        return {"service": consumer, "lines": path.read_text().splitlines()[-min(int(lines), 100):]}
+
+    # ---------------------------------------------------------------- rotation (deterministic)
+    async def t_prepare_rotation(self, credential: str, evidence_id: str):
+        engine, pair = sandbox.CREDENTIALS[credential]
+        old = self.store.read(credential)
+        new_identity = pair[1] if old["identity"] == pair[0] else pair[0]
+        password = await self.drivers[engine].enable(new_identity)
+        new_version = old["version"] + 1
+        self.store.add_version(credential, {"credential": credential, "version": new_version,
+                                            "identity": new_identity, "password": password})
+        self.store.set_current(credential, new_version)
+        self.policy.active[credential] = {"old": old["version"], "new": new_version, "evidence": evidence_id}
+        self.policy.rotation_times.append(time.time())
+        return {"prepared": True, "old_key": _label(credential, old["version"]),
+                "new_key": _label(credential, new_version),
+                "note": "both keys are valid now; move every consumer, then revoke the old key"}
+
+    def _users_of(self, credential: str) -> list[str]:
+        return [s for s, uses in sandbox.SERVICE_USES.items() if credential in uses]
+
+    async def _reload(self, consumer: str, credential: str, version: int) -> dict:
+        port = sandbox.SERVICES[consumer]
+        r = await self.http.post(f"http://127.0.0.1:{port}/reload", json={"credential": credential, "version": version})
+        r.raise_for_status()
+        return r.json()
+
+    async def t_roll_consumer(self, credential: str, consumer: str):
+        if consumer not in sandbox.SERVICES:
+            raise ValueError(f"unknown service {consumer}")
+        if consumer not in self._users_of(credential):
+            raise ValueError(f"{consumer} does not use {credential}")
+        rot = self.policy.active[credential]
+        await self._reload(consumer, credential, rot["new"])
+        # soak: watch real health for a while before calling it done
+        deadline = time.monotonic() + SOAK_SECONDS
+        while time.monotonic() < deadline:
+            h = await self._health(consumer)
+            self.log.emit("soak.check", consumer=consumer, credential=credential, ok=h["ok"], versions=h["versions"])
+            if not h["ok"]:
+                await self._reload(consumer, credential, rot["old"])  # automatic rollback, old key still valid
+                return {"rolled": False, "rolled_back_to": _label(credential, rot["old"]),
+                        "error": h["errors"].get(credential, "unhealthy"), "consumer": consumer}
+            await asyncio.sleep(1)
+        return {"rolled": True, "consumer": consumer, "now_on": _label(credential, rot["new"]),
+                "soak_seconds": SOAK_SECONDS}
+
+    async def t_rollback_consumer(self, credential: str, consumer: str):
+        rot = self.policy.active[credential]
+        h = await self._reload(consumer, credential, rot["old"])
+        return {"consumer": consumer, "now_on": _label(credential, rot["old"]), "healthy": h["ok"]}
+
+    async def t_revoke(self, credential: str):
+        engine, _ = sandbox.CREDENTIALS[credential]
+        rot = self.policy.active[credential]
+        old = self.store.read(credential, rot["old"])
+        driver = self.drivers[engine]
+        # verified on the servers, not taken from the model: nobody may still use the old key
+        on_old = [s for s in self._users_of(credential)
+                  if (await self._health(s))["versions"].get(credential) != rot["new"]]
+        for _ in range(20):
+            sessions = await driver.breakdown([old["identity"]])
+            if not sessions:
+                break
+            await asyncio.sleep(0.5)
+        if on_old or sessions:
+            detail = {"services_not_on_new_key": on_old,
+                      "old_key_sessions": [{"client": c, "count": n} for _, c, n in sessions]}
+            self.log.emit("policy.decision", tool="revoke", verdict="block", rule="revoke.old_key_still_in_use",
+                          detail=json.dumps(detail))
+            return {"revoked": False, "blocked": "revoke.old_key_still_in_use", **detail}
+        await driver.revoke(old["identity"])
+        dead = not await driver.can_login(old["identity"], old["password"])
+        self.store.mark_revoked(credential, rot["old"])
+        self.policy.active.pop(credential)
+        return {"revoked": True, "key": _label(credential, rot["old"]), "proved_dead": dead}
+
+    # ---------------------------------------------------------------- reporting
+    async def t_redact_source(self, source_id: str):
+        path = self._source_path(source_id)
+        raw = path.read_text()
+        values = self.store.all_values()
+        hits = [label for value, label in values.items() if value in raw]
+        for value, label in values.items():
+            raw = raw.replace(value, f"[REDACTED by Halflife: {label}]")
+        path.write_text(raw)
+        return {"source_id": source_id, "redacted": hits}
+
+    async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
+        folder = SANDBOX / "tracker"
+        folder.mkdir(exist_ok=True)
+        inc = f"INC-{next(self.incidents):03d}"
+        (folder / f"{inc}.md").write_text(f"# {inc}: {title}\n\nFiled by Halflife (automated agent).\n\n{summary}\n")
+        return {"incident": inc}
+
+    async def t_notify_owner(self, credential: str, message: str):
+        owner = sandbox.INVENTORY.get(credential, {}).get("owner", "security-team")
+        self._append(SANDBOX / "chat" / f"{owner}.log", f"[Halflife, automated] {message}")
+        return {"notified": owner}
+
+    async def t_escalate(self, question: str, credential: str | None = None):
+        await self._page_human(question, credential)
+        return {"escalated": True, "credential": credential}
+
+    async def _page_human(self, question: str, credential: str | None):
+        if credential:
+            self.policy.escalated.add(credential)
+        self._append(SANDBOX / "oncall" / "queue.jsonl",
+                     json.dumps({"ts": time.time(), "credential": credential, "question": self.redact(question)}))
+
+    @staticmethod
+    def _append(path, line: str):
+        path.parent.mkdir(exist_ok=True)
+        with path.open("a") as f:
+            f.write(line + "\n")
+
+    # ---------------------------------------------------------------- after a kill
+    async def cleanup(self) -> list[dict]:
+        """Fixed, model-free step after STOP: leave every service on a key that works."""
+        actions = []
+        for credential, rot in self.policy.active.items():
+            for consumer in self._users_of(credential):
+                try:
+                    h = await self._health(consumer)
+                    if not h["ok"]:
+                        await self._reload(consumer, credential, rot["old"])
+                        actions.append({"consumer": consumer, "action": f"rolled back to {_label(credential, rot['old'])}"})
+                    else:
+                        actions.append({"consumer": consumer, "action": "healthy, left as is",
+                                        "on": _label(credential, h["versions"][credential])})
+                except Exception as e:
+                    actions.append({"consumer": consumer, "action": f"check failed: {e}"})
+        self.log.emit("kill.cleanup", actions=actions)
+        return actions

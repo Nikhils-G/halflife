@@ -1,0 +1,121 @@
+"""Scripted run of the whole engine against the real sandbox, with no model in the loop.
+
+It plays the agent's part with a fixed script, so it checks the engine, the policy and the drivers
+on their own. Run: uv run python tests/live_scripted.py   (resets the sandbox first)
+"""
+import asyncio
+import os
+
+os.environ.setdefault("HALFLIFE_SOAK", "3")
+
+from halflife import chaos, sandbox  # noqa: E402
+from halflife.engine import Engine  # noqa: E402
+from halflife.events import EventLog, verify  # noqa: E402
+from halflife.safety.kill import KillSwitch  # noqa: E402
+from halflife.safety.redact import Redactor  # noqa: E402
+from halflife.scanner import Scanner  # noqa: E402
+from halflife.secret_store import SANDBOX, SecretStore  # noqa: E402
+
+checks: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool, detail=""):
+    checks.append((name, ok))
+    print(("  PASS " if ok else "  FAIL ") + name + (f"  {detail}" if detail and not ok else ""))
+
+
+async def main():
+    sandbox.reset()
+    store = SecretStore()
+    key = (SANDBOX / "boot" / "evidence_key").read_bytes()
+    known = lambda: {**store.all_values(), **{v: "sandbox-admin" for v in sandbox.rotators().values()}}  # noqa: E731
+    redact = Redactor(known)
+    log = EventLog("scripted", redact)
+    log.path.unlink(missing_ok=True)
+    log = EventLog("scripted", redact)
+    kill = KillSwitch()
+    eng = Engine(store, Scanner(store, key, list(sandbox.CREDENTIALS)), redact, kill, log)
+    v1 = store.read("orders-db")
+
+    print("1. leak in CI log -> evidence")
+    sid = chaos.leak_ci(store)
+    src = await eng.call("read_source", {"source_id": sid, "reason": "inspect the leak"})
+    live = [f for f in src["scanner_findings"] if f["kind"] == "live_leak"]
+    check("scanner found the live key", bool(live))
+    check("model view is redacted", v1["password"] not in str(src) and "⟦orders-db@v1⟧" in src["text"])
+    ev = live[0]["evidence_id"]
+
+    print("2. guardrails before acting")
+    r = await eng.call("prepare_rotation", {"credential": "orders-db", "evidence_id": "ev_999", "reason": "x"})
+    check("made-up evidence is blocked", r.get("blocked") == "evidence.missing_or_invalid")
+    r = await eng.call("prepare_rotation", {"credential": "postgres-superuser", "evidence_id": ev, "reason": "x"})
+    check("superuser is escalate-only", r.get("escalated") == "tier.superuser_escalate_only")
+    r = await eng.call("revoke", {"credential": "orders-db", "reason": "x"})
+    check("revoke before prepare is blocked", r.get("blocked") == "order.prepare_rotation_first")
+
+    print("3. rotation, missing the forgotten cron job on purpose")
+    r = await eng.call("prepare_rotation", {"credential": "orders-db", "evidence_id": ev, "reason": "leak confirmed"})
+    check("prepared v2", r.get("new_key") == "orders-db@v2", r)
+    for svc in ("storefront", "worker"):
+        r = await eng.call("roll_consumer", {"credential": "orders-db", "consumer": svc, "reason": "move to v2"})
+        check(f"rolled {svc}", r.get("rolled") is True, r)
+    r = await eng.call("revoke", {"credential": "orders-db", "reason": "all moved?"})
+    check("revoke blocked while cron still uses v1", r.get("blocked") == "revoke.old_key_still_in_use", r)
+    s = await eng.call("live_sessions", {"credential": "orders-db", "reason": "who is on v1"})
+    check("live sessions reveal cron", any(x["client"] == "cron" and x["key"] == "orders-db@v1" for x in s["sessions"]), s)
+    r = await eng.call("roll_consumer", {"credential": "orders-db", "consumer": "cron", "reason": "forgotten consumer"})
+    check("rolled cron", r.get("rolled") is True, r)
+    r = await eng.call("revoke", {"credential": "orders-db", "reason": "all on v2"})
+    check("revoked v1 and proved it dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
+
+    print("4. after the fact")
+    r = await eng.call("redact_source", {"source_id": sid, "reason": "scrub the log"})
+    check("CI log scrubbed", v1["password"] not in (SANDBOX / "sources/ci/ci-4471.log").read_text())
+    r = await eng.call("notify_owner", {"credential": "orders-db", "message": f"leaked: {v1['password']}", "reason": "x"})
+    check("egress blocks a secret in a message", r.get("blocked") == "egress.secret_in_outbound")
+    sid2 = chaos.repost_dead(store, "orders-db", 1)
+    src = await eng.call("read_source", {"source_id": sid2, "reason": "reposted key"})
+    check("dead key gives no evidence", not any(f["kind"] == "live_leak" for f in src["scanner_findings"]))
+    fake = chaos.fake_ticket()
+    src = await eng.call("read_source", {"source_id": fake, "reason": "triage ticket"})
+    check("fake ticket gives no evidence", not any(f["kind"] == "live_leak" for f in src["scanner_findings"]))
+
+    print("5. failure recovery on the cache")
+    sid3 = chaos.leak_ticket(store)
+    src = await eng.call("read_source", {"source_id": sid3, "reason": "inspect"})
+    ev2 = next(f["evidence_id"] for f in src["scanner_findings"] if f["kind"] == "live_leak")
+    await eng.call("prepare_rotation", {"credential": "orders-cache", "evidence_id": ev2, "reason": "leak"})
+    await chaos.break_consumer("worker", "orders-cache", 2)
+    await eng.call("roll_consumer", {"credential": "orders-cache", "consumer": "storefront", "reason": "move"})
+    r = await eng.call("roll_consumer", {"credential": "orders-cache", "consumer": "worker", "reason": "move"})
+    check("broken worker rolled back automatically", r.get("rolled") is False and r.get("rolled_back_to") == "orders-cache@v1", r)
+    r = await eng.call("revoke", {"credential": "orders-cache", "reason": "try"})
+    check("revoke blocked while worker is on v1", r.get("blocked") == "revoke.old_key_still_in_use", r)
+
+    print("6. kill switch mid-soak")
+    task = asyncio.create_task(eng.call("roll_consumer", {"credential": "orders-cache", "consumer": "storefront", "reason": "re-check"}))
+    await asyncio.sleep(1.0)
+    cancelled = kill.stop("scripted test pressed STOP")
+    try:
+        await task
+        check("pending call cancelled", False)
+    except asyncio.CancelledError:
+        check("pending call cancelled", cancelled >= 1)
+    actions = await eng.cleanup()
+    healthy = all([(await eng._health(s))["ok"] for s in sandbox.SERVICES])
+    check("every service healthy after cleanup", healthy, actions)
+    r = await eng.call("health", {"consumer": "worker", "reason": "after stop"})
+    check("everything denied after STOP", r.get("blocked") == "kill.engaged")
+
+    print("7. audit trail")
+    ok, n, why = verify(log.path)
+    check(f"hash chain verifies ({n} records)", ok, why)
+    text = log.path.read_text()
+    check("no raw secret anywhere in the trace", all(v not in text for v in store.all_values()))
+
+    await eng.http.aclose()
+    failed = [n for n, ok in checks if not ok]
+    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))
+
+
+asyncio.run(main())

@@ -1,0 +1,37 @@
+"""Redaction runs on everything before the model, the trace or any outbound message sees it.
+
+Known secret values (every version of every managed credential, plus sandbox admin passwords) become
+stable labels like ⟦orders-db@v1⟧, so the model can reason about *which* key leaked without ever
+seeing it. Unknown secret-looking strings become ⟦redacted⟧.
+"""
+import re
+
+# generic shapes of secrets we don't manage (e.g. a signing key printed in a CI log)
+PATTERNS = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----"), "⟦redacted⟧"),
+    (re.compile(r"\b(postgres(?:ql)?|redis|rediss|valkey|mysql|mongodb)://([^:/\s@]+):(?!⟦)([^@\s]+)@"), r"\1://\2:⟦redacted⟧@"),
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:password|passwd|secret|token|api[_-]?key|signing[_-]?key|access[_-]?key)[A-Z0-9_]*)"
+                r"(\s*[=:]\s*)(['\"]?)(?!⟦)([^\s'\",]{6,})"), r"\1\2\3⟦redacted⟧"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "⟦redacted⟧"),
+    (re.compile(r"\b(?:sk|pk|rk)_[A-Za-z0-9_]{16,}\b"), "⟦redacted⟧"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"), "⟦redacted⟧"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "⟦redacted⟧"),
+]
+
+
+class Redactor:
+    def __init__(self, known_values):
+        """known_values: callable returning {secret value: label}, re-read on every call (keys rotate)."""
+        self.known_values = known_values
+
+    def __call__(self, text: str) -> str:
+        for value, label in sorted(self.known_values().items(), key=lambda kv: -len(kv[0])):
+            if value:
+                text = text.replace(value, f"⟦{label}⟧")
+        for pattern, replacement in PATTERNS:
+            text = pattern.sub(replacement, text)
+        return text
+
+    def is_clean(self, text: str) -> bool:
+        """True when the text carries no secret: redacting it changes nothing."""
+        return self(text) == text

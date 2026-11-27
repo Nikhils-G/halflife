@@ -1,0 +1,69 @@
+"""Deterministic leak detection: raw text against the real values of managed credentials. No LLM.
+
+A match on a live (not yet revoked) version produces HMAC-signed evidence. The model can cite an
+evidence id, but it cannot invent one, so a ticket that merely *claims* a leak can't start a rotation.
+"""
+import hashlib
+import hmac
+import itertools
+from dataclasses import asdict, dataclass
+
+from .safety.redact import PATTERNS
+
+
+@dataclass(frozen=True)
+class Evidence:
+    id: str
+    credential: str
+    version: int
+    source_id: str
+    signature: str
+
+
+class Scanner:
+    def __init__(self, store, key: bytes, credentials: list[str]):
+        self.store, self.key, self.credentials = store, key, credentials
+        self.evidence: dict[str, Evidence] = {}
+        self._ids = itertools.count(1)
+
+    def _sign(self, ev_id: str, credential: str, version: int, source_id: str) -> str:
+        msg = f"{ev_id}|{credential}|{version}|{source_id}".encode()
+        return hmac.new(self.key, msg, hashlib.sha256).hexdigest()
+
+    def scan(self, source_id: str, text: str) -> list[dict]:
+        findings = []
+        for cred in self.credentials:
+            for v in range(self.store.current_version(cred), 0, -1):
+                s = self.store.read(cred, v)
+                if s["password"] not in text:
+                    continue
+                if s.get("revoked"):
+                    findings.append({"kind": "dead_key", "key": f"{cred}@v{v}", "source_id": source_id,
+                                     "note": "this version is already revoked; nothing to rotate"})
+                else:
+                    ev_id = f"ev_{next(self._ids)}"
+                    ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id))
+                    self.evidence[ev_id] = ev
+                    findings.append({"kind": "live_leak", "evidence_id": ev_id, "key": f"{cred}@v{v}",
+                                     "source_id": source_id})
+                break
+        known = {self.store.read(c, v)["password"] for c in self.credentials
+                 for v in range(1, self.store.current_version(c) + 1)}
+        stripped = text
+        for value in known:
+            stripped = stripped.replace(value, "")
+        if any(p.search(stripped) for p, _ in PATTERNS):
+            findings.append({"kind": "unmanaged_secret", "source_id": source_id,
+                             "note": "a secret-looking value that is not a managed credential"})
+        return findings
+
+    def valid(self, ev_id: str) -> Evidence | None:
+        ev = self.evidence.get(ev_id)
+        if ev and hmac.compare_digest(ev.signature, self._sign(ev.id, ev.credential, ev.version, ev.source_id)):
+            return ev
+        return None
+
+    def public(self, ev: Evidence) -> dict:
+        d = asdict(ev)
+        d.pop("signature")
+        return d

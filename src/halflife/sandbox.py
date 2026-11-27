@@ -18,6 +18,19 @@ CREDENTIALS = {
     "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b")),
 }
 
+# What the company *thinks* it has. The cron job is missing from orders-db on purpose: real
+# inventories drift, and the agent has to find the forgotten consumer from live sessions.
+INVENTORY = {
+    "orders-db": {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]},
+    "orders-cache": {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]},
+    "postgres-superuser": {"tier": "superuser", "owner": "platform-team", "consumers": []},
+}
+
+# Ground truth for the sandbox: service -> host port, and which credentials each one really uses.
+SERVICES = {"storefront": 18081, "worker": 18082, "cron": 18083}
+SERVICE_USES = {"storefront": ["orders-db", "orders-cache"], "worker": ["orders-db", "orders-cache"],
+                "cron": ["orders-db"]}
+
 
 def _pw() -> str:
     return secrets.token_urlsafe(24)

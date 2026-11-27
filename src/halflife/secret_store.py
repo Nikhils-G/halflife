@@ -37,6 +37,10 @@ class SecretStore:
     def set_current(self, credential: str, version: int) -> None:
         _atomic_write(self.root / credential / "current.json", {"version": version})
 
+    def mark_revoked(self, credential: str, version: int) -> None:
+        # kept on disk (sandbox only) so leaks of a dead key can still be recognised and redacted
+        _atomic_write(self.root / credential / f"v{version}.json", {**self.read(credential, version), "revoked": True})
+
     def all_values(self) -> dict[str, str]:
         """Every password on disk -> its label, for redaction."""
         out = {}
