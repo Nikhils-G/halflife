@@ -1,0 +1,28 @@
+# The sandbox "company": a database and a cache whose credentials Halflife rotates.
+# Ports bind to localhost on unusual numbers so they don't clash with a judge's own Postgres/Redis.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD_FILE: /run/sandbox/postgres_super
+    volumes:
+      - ./.sandbox/boot:/run/sandbox:ro
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      # NOAUTH counts as up: the default user is switched off after bootstrap
+      test: ["CMD-SHELL", "valkey-cli ping | grep -qE 'PONG|NOAUTH'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
