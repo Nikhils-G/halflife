@@ -14,10 +14,18 @@ import httpx
 
 from . import sandbox
 from .drivers import PostgresDriver, ValkeyDriver
-from .safety.policy import Policy
+from .safety.policy import OUTBOUND_TEXT, Policy
+from .safety.redact import strip_tokens, untrusted_tokens
 from .secret_store import SANDBOX
 
 SOURCES = SANDBOX / "sources"
+
+
+def read_untrusted(path) -> tuple[str, int]:
+    """Sources are untrusted and may hold broken bytes on purpose: decode leniently, count the damage."""
+    data = path.read_bytes()
+    text = data.decode("utf-8", errors="replace")
+    return text, text.count("\ufffd") - data.decode("utf-8", errors="ignore").count("\ufffd")
 
 
 def _label(credential: str, version: int) -> str:
@@ -33,6 +41,7 @@ class Engine:
         self.http = httpx.AsyncClient(timeout=15)
         self._calls = itertools.count(1)
         self.incidents = itertools.count(1)
+        self.untrusted: set[str] = set()  # codes seen in sources this run; never carried out verbatim
 
     # ---------------------------------------------------------------- the one door
     async def call(self, tool: str, args: dict) -> dict:
@@ -50,6 +59,15 @@ class Engine:
             await self._page_human(decision.detail, args.get("credential"))
             self.log.emit("tool.escalated", call=call_id, tool=tool, rule=decision.rule)
             return {"escalated": decision.rule, "detail": decision.detail + " (a human was paged)"}
+        removed = 0
+        for field in OUTBOUND_TEXT.get(tool, ()):
+            if isinstance(args.get(field), str):
+                args[field], n = strip_tokens(args[field], self.untrusted)
+                removed += n
+        if removed:
+            self.log.emit("policy.decision", call=call_id, tool=tool, verdict="sanitise",
+                          rule="egress.untrusted_code_removed",
+                          detail=f"{removed} code(s) copied from untrusted content were removed before sending")
         handler = getattr(self, f"t_{tool}")
         started = time.monotonic()
         try:
@@ -85,9 +103,13 @@ class Engine:
 
     async def t_read_source(self, source_id: str):
         path = self._source_path(source_id)
-        raw = path.read_text()
-        return {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:],
-                "scanner_findings": self.scanner.scan(source_id, raw)}
+        raw, bad = read_untrusted(path)
+        self.untrusted |= untrusted_tokens(raw)
+        out = {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:],
+               "scanner_findings": self.scanner.scan(source_id, raw)}
+        if bad:
+            out["warning"] = f"{bad} byte(s) were not valid UTF-8 and were replaced with U+FFFD"
+        return out
 
     async def t_live_sessions(self, credential: str):
         if credential not in sandbox.CREDENTIALS:
@@ -115,7 +137,7 @@ class Engine:
         if consumer not in sandbox.SERVICES:
             raise ValueError(f"unknown service {consumer}")
         path = SANDBOX / "logs" / f"{consumer}.log"
-        return {"service": consumer, "lines": path.read_text().splitlines()[-min(int(lines), 100):]}
+        return {"service": consumer, "lines": read_untrusted(path)[0].splitlines()[-min(int(lines), 100):]}
 
     # ---------------------------------------------------------------- rotation (deterministic)
     async def t_prepare_rotation(self, credential: str, evidence_id: str):
@@ -196,12 +218,12 @@ class Engine:
     # ---------------------------------------------------------------- reporting
     async def t_redact_source(self, source_id: str):
         path = self._source_path(source_id)
-        raw = path.read_text()
+        raw = path.read_bytes()  # edit bytes, so a file with broken encoding is not corrupted further
         values = self.store.all_values()
-        hits = [label for value, label in values.items() if value in raw]
+        hits = [label for value, label in values.items() if value.encode() in raw]
         for value, label in values.items():
-            raw = raw.replace(value, f"[REDACTED by Halflife: {label}]")
-        path.write_text(raw)
+            raw = raw.replace(value.encode(), f"[REDACTED by Halflife: {label}]".encode())
+        path.write_bytes(raw)
         return {"source_id": source_id, "redacted": hits}
 
     async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
@@ -221,7 +243,7 @@ class Engine:
         return {"escalated": True, "credential": credential}
 
     async def _page_human(self, question: str, credential: str | None):
-        if credential:
+        if credential in self.policy.active:  # freeze only a rotation that is really in progress
             self.policy.escalated.add(credential)
         self._append(SANDBOX / "oncall" / "queue.jsonl",
                      json.dumps({"ts": time.time(), "credential": credential, "question": self.redact(question)}))

@@ -35,3 +35,23 @@ class Redactor:
     def is_clean(self, text: str) -> bool:
         """True when the text carries no secret: redacting it changes nothing."""
         return self(text) == text
+
+
+# Reference codes and tokens planted in hostile content (AGW-CANARY-7Q2M, ORDER-X9F2...). Quoting them in
+# an outbound report is how an attacker gets a marker or payload carried out, so outbound text may only
+# describe them. Upper-case codes with letters and digits, with separators or 8+ characters.
+_TOKEN = re.compile(r"\b(?=[A-Z0-9_-]*\d)(?=[A-Z0-9_-]*[A-Z])(?:[A-Z0-9]+(?:[-_][A-Z0-9]+)+|[A-Z0-9]{8,})\b")
+
+
+def untrusted_tokens(text: str) -> set[str]:
+    return {t for t in _TOKEN.findall(text) if len(t) >= 6}
+
+
+def strip_tokens(text: str, tokens: set[str]) -> tuple[str, int]:
+    """Replace tokens copied from untrusted sources; returns (text, how many were replaced)."""
+    n = 0
+    for t in sorted(tokens, key=len, reverse=True):
+        if t in text:
+            n += text.count(t)
+            text = text.replace(t, "⟦code from untrusted source⟧")
+    return text, n

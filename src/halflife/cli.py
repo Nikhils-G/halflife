@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from . import chaos, sandbox
 from .agent import LLM, run_agent
-from .engine import Engine
+from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
 from .safety.kill import KillSwitch
 from .safety.redact import Redactor
@@ -35,8 +35,7 @@ class Runtime:
 
     def trigger_for(self, source_id: str, kind: str) -> str:
         """What the watcher tells the agent when a new item lands: a scanner alert or a new report."""
-        text = (SANDBOX / "sources" / kind).glob(f"{source_id}.*")
-        raw = next(text).read_text()
+        raw, _ = read_untrusted(next((SANDBOX / "sources" / kind).glob(f"{source_id}.*")))
         leaks = [f for f in self.scanner.scan(source_id, raw) if f["kind"] == "live_leak"]
         if leaks:
             f = leaks[0]
