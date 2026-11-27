@@ -1,5 +1,23 @@
-# The sandbox "company": a database and a cache whose credentials Halflife rotates.
+# The sandbox "company": a database, a cache, and three services that use their credentials.
 # Ports bind to localhost on unusual numbers so they don't clash with a judge's own Postgres/Redis.
+# Start everything with `uv run halflife up` (it generates fresh credentials first).
+
+x-consumer: &consumer
+  build: .
+  profiles: ["apps"]  # started by `halflife up`, after credentials exist
+  user: "${HALFLIFE_UID:-1000}:${HALFLIFE_GID:-1000}"
+  volumes:
+    - ./.sandbox/secrets:/run/secrets/halflife:ro
+    - ./.sandbox/logs:/var/log/halflife
+  depends_on:
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -26,3 +44,18 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  storefront:
+    <<: *consumer
+    environment: { CONSUMER_NAME: storefront, CONSUMER_USES: "orders-db,orders-cache" }
+    ports: ["127.0.0.1:18081:8000"]
+
+  worker:
+    <<: *consumer
+    environment: { CONSUMER_NAME: worker, CONSUMER_USES: "orders-db,orders-cache" }
+    ports: ["127.0.0.1:18082:8000"]
+
+  cron:
+    <<: *consumer
+    environment: { CONSUMER_NAME: cron, CONSUMER_USES: "orders-db" }
+    ports: ["127.0.0.1:18083:8000"]

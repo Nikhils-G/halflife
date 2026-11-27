@@ -1,6 +1,8 @@
 """Sandbox lifecycle: fresh credentials every reset, nothing secret in git."""
 import json
+import os
 import secrets
+import shutil
 import subprocess
 
 import psycopg
@@ -21,23 +23,36 @@ def _pw() -> str:
     return secrets.token_urlsafe(24)
 
 
+def _compose(*args: str) -> None:
+    # consumers run as the host user, so reset can delete the files they write
+    env = {**os.environ, "HALFLIFE_UID": str(os.getuid()), "HALFLIFE_GID": str(os.getgid())}
+    p = subprocess.run(["docker", "compose", "--profile", "apps", *args], capture_output=True, text=True, env=env)
+    if p.returncode:
+        raise RuntimeError(f"docker compose {' '.join(args)} failed:\n{p.stderr[-2000:]}")
+
+
 def reset() -> dict:
-    """Recreate the sandbox from scratch and return the rotator passwords."""
+    """Recreate the sandbox from scratch with fresh credentials; returns the rotator passwords."""
+    _compose("down", "-v", "--remove-orphans")
+    for d in ("boot", "secrets", "logs", "sources"):
+        shutil.rmtree(SANDBOX / d, ignore_errors=True)
+        (SANDBOX / d).mkdir(parents=True)
     boot = SANDBOX / "boot"
-    boot.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["docker", "compose", "down", "-v", "--remove-orphans"], check=True, capture_output=True)
     super_pw = _pw()
     (boot / "postgres_super").write_text(super_pw)
-    subprocess.run(["docker", "compose", "up", "-d", "--wait"], check=True, capture_output=True)
+    _compose("up", "-d", "--wait", "postgres", "valkey")
 
     rotators = {"postgres": _pw(), "valkey": _pw()}
-    store = SecretStore()
     first = {name: _pw() for name in CREDENTIALS}
     _bootstrap_postgres(super_pw, rotators["postgres"], first["orders-db"])
     _bootstrap_valkey(rotators["valkey"], first["orders-cache"])
+    store = SecretStore()
     for name, (_, pair) in CREDENTIALS.items():
-        store.write(name, {"credential": name, "version": 1, "identity": pair[0], "password": first[name]})
+        store.add_version(name, {"credential": name, "version": 1, "identity": pair[0], "password": first[name]})
+        store.set_current(name, 1)
     (boot / "rotators.json").write_text(json.dumps(rotators))
+    (boot / "evidence_key").write_text(secrets.token_hex(32))
+    _compose("up", "-d", "--wait", "--build", "storefront", "worker", "cron")
     return rotators
 
 
@@ -63,7 +78,7 @@ def _bootstrap_valkey(rotator_pw: str, cache_pw: str) -> None:
     r = redis.Redis(**VK)
     r.execute_command("ACL", "SETUSER", "rotator", "on", f">{rotator_pw}",
                       "+acl|setuser", "+client|list", "+client|kill", "+ping")
-    r.execute_command("ACL", "SETUSER", "orders_cache_a", "on", f">{cache_pw}", "~orders:*", "+@read", "+@write", "+ping")
-    r.execute_command("ACL", "SETUSER", "orders_cache_b", "off", "~orders:*", "+@read", "+@write", "+ping")
+    r.execute_command("ACL", "SETUSER", "orders_cache_a", "on", f">{cache_pw}", "~orders:*", "+@read", "+@write", "+ping", "+client|setname", "+client|setinfo")
+    r.execute_command("ACL", "SETUSER", "orders_cache_b", "off", "~orders:*", "+@read", "+@write", "+ping", "+client|setname", "+client|setinfo")
     r.execute_command("ACL", "SETUSER", "default", "off")
     r.close()
