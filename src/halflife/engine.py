@@ -18,7 +18,6 @@ from .safety.policy import Policy
 from .secret_store import SANDBOX
 
 SOURCES = SANDBOX / "sources"
-SOAK_SECONDS = float(os.environ.get("HALFLIFE_SOAK", "10"))
 
 
 def _label(credential: str, version: int) -> str:
@@ -151,7 +150,8 @@ class Engine:
         rot = self.policy.active[credential]
         await self._reload(consumer, credential, rot["new"])
         # soak: watch real health for a while before calling it done
-        deadline = time.monotonic() + SOAK_SECONDS
+        soak = float(os.environ.get("HALFLIFE_SOAK", "10"))
+        deadline = time.monotonic() + soak
         while time.monotonic() < deadline:
             h = await self._health(consumer)
             self.log.emit("soak.check", consumer=consumer, credential=credential, ok=h["ok"], versions=h["versions"])
@@ -161,7 +161,7 @@ class Engine:
                         "error": h["errors"].get(credential, "unhealthy"), "consumer": consumer}
             await asyncio.sleep(1)
         return {"rolled": True, "consumer": consumer, "now_on": _label(credential, rot["new"]),
-                "soak_seconds": SOAK_SECONDS}
+                "soak_seconds": soak}
 
     async def t_rollback_consumer(self, credential: str, consumer: str):
         rot = self.policy.active[credential]

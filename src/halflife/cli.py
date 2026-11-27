@@ -57,10 +57,15 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
     if scenario == "leak-cache-broken":
         await chaos.break_consumer("worker", "orders-cache", rt.store.current_version("orders-cache") + 1)
         return [(chaos.leak_ticket(rt.store), "tickets")]
+    if scenario == "leak-chat":
+        return [(chaos.leak_chat(rt.store), "chat")]
     raise SystemExit(f"unknown scenario {scenario}")
 
 
-SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken"]
+SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
+# The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
+DEMO = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
+DEMO_KILL = ["leak-chat"]  # a rotation in flight, for pressing STOP
 
 
 def _print_event(e: dict) -> None:
@@ -74,7 +79,9 @@ def _print_event(e: dict) -> None:
         line = f"  ← {json.dumps(d['result'])[:220]}"
     elif t == "tool.cancelled":
         line = f"  ✖ CANCELLED {d['tool']} ({d['reason']})"
-    elif t in ("trigger", "run.finish", "run.stopped", "kill.cleanup", "llm.retry"):
+    elif t == "llm.cancelled":
+        line = f"  ✖ CANCELLED model request (step {d['step']})"
+    elif t in ("trigger", "run.finish", "run.stopped", "kill.engaged", "kill.cleanup", "llm.retry"):
         line = f"[{t}] {json.dumps(d)[:300]}"
     else:
         return
@@ -105,6 +112,55 @@ async def run_scenario(scenario: str, mode: str, reset: bool = True, run_id: str
     return {"run_id": run_id, "results": results, "trace": str(rt.log.path), "cost_inr": llm.cost_inr}
 
 
+async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool = False) -> None:
+    """The whole story in one continuous, unattended run, with the live monitor."""
+    import uvicorn
+
+    from .monitor import create_app
+
+    sandbox.reset()
+    rt = Runtime(f"demo-{time.strftime('%Y%m%d-%H%M%S')}")
+    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}), host="127.0.0.1", port=MONITOR_PORT,
+                                           log_level="warning"))
+    serving = asyncio.create_task(server.serve())
+    q: asyncio.Queue = asyncio.Queue()
+    rt.log.subscribers.add(q)
+    printer = asyncio.create_task(_drain(q))
+    print(f"\n  Live monitor: http://127.0.0.1:{MONITOR_PORT}   (mode: {mode})\n")
+    if wait:
+        await asyncio.to_thread(input, "  Press Enter to inject the first incident... ")
+    else:
+        await asyncio.sleep(3)
+    if stop_after:  # automatic kill-switch test: pull it N seconds into the last incident
+        async def pull():
+            while not (SANDBOX / "sources" / "chat" / "chat-733.txt").exists():
+                await asyncio.sleep(0.2)
+            await asyncio.sleep(stop_after)
+            rt.log.emit("kill.engaged", cancelled_tasks=rt.kill.stop("automatic stop (--stop-after)"),
+                        reason=rt.kill.reason)
+        asyncio.create_task(pull())
+    prefix, steps = ("demo-kill", DEMO_KILL) if kill_demo else ("demo", DEMO)
+    try:
+        for name in steps:
+            items = await _setup(name, rt)
+            llm = LLM(mode, f"{prefix}-{name}", rt.kill, rt.log)
+            for source_id, kind in items:
+                await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log)
+            await asyncio.sleep(2)
+    except asyncio.CancelledError:
+        if not rt.kill.killed:
+            raise
+        await rt.engine.cleanup()
+    ok, n, _ = verify(rt.log.path)
+    print(f"\n  trace: {rt.log.path}  ({n} records, chain {'intact' if ok else 'BROKEN'})")
+    print(f"  Monitor stays up at http://127.0.0.1:{MONITOR_PORT}. Ctrl+C to exit.")
+    try:
+        await serving
+    finally:
+        printer.cancel()
+        await rt.engine.http.aclose()
+
+
 async def _drain(q: asyncio.Queue):
     while True:
         _print_event(await q.get())
@@ -130,7 +186,38 @@ def main() -> None:
     r.add_argument("--no-reset", action="store_true")
     rp = sub.add_parser("replay", help="verify a run's hash chain and print its timeline")
     rp.add_argument("run_id")
+    d = sub.add_parser("demo", help="the full story, unattended, with the live monitor on :8808")
+    d.add_argument("--mode", choices=["live", "record", "replay"], default="replay")
+    d.add_argument("--wait", action="store_true", help="wait for Enter before the first incident")
+    d.add_argument("--stop-after", type=float, help="pull the kill switch N seconds into the last incident")
+    d.add_argument("--kill", action="store_true", help="short run with a rotation in flight, to press STOP")
+    sub.add_parser("stop", help="pull the kill switch of a running demo")
+    ev = sub.add_parser("eval", help="run the scenarios (or --traps) unattended and score them")
+    ev.add_argument("--traps", action="store_true", help="run the 20-file Trap Pack instead of the scenarios")
+    ev.add_argument("--only", help="only cases whose name contains this")
+    ev.add_argument("--repeat", type=int, default=1)
+    ev.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     a = p.parse_args()
+    if a.cmd == "eval":
+        from . import evals
+        if a.traps:
+            sandbox.reset()
+            results = asyncio.run(evals.run_traps(a.repeat, a.only, a.mode))
+            print(f"\n{evals.write_results_md(results)}  ({len(results)} runs)")
+        else:
+            results = asyncio.run(evals.run_scenarios(a.repeat, a.only, a.mode))
+            print(f"\n{sum(r['pass'] for r in results)}/{len(results)} scenario runs passed")
+        return
+    if a.cmd == "demo":
+        try:
+            asyncio.run(demo(a.mode, a.wait, a.stop_after, a.kill))
+        except KeyboardInterrupt:
+            pass
+        return
+    if a.cmd == "stop":
+        import httpx
+        print(httpx.post(f"http://127.0.0.1:{MONITOR_PORT}/stop", timeout=5).json())
+        return
     if a.cmd == "up":
         sandbox.reset()
         print("sandbox up: storefront :18081, worker :18082, cron :18083")

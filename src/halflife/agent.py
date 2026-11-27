@@ -92,13 +92,17 @@ class LLM:
     async def complete(self, messages: list[dict]) -> dict:
         self.step += 1
         self.log.emit("llm.request", step=self.step, model=MODEL, mode=self.mode, messages=len(messages))
-        if self.mode == "replay":
-            if self.step > len(self.recorded):
-                raise RuntimeError("recording exhausted: the run diverged from the recorded one")
-            msg = self.recorded[self.step - 1]
-            await self.kill.run(asyncio.sleep(0.4))  # paced so the monitor is readable; still cancellable
-        else:
-            msg = await self.kill.run(self._call(messages))
+        try:
+            if self.mode == "replay":
+                if self.step > len(self.recorded):
+                    raise RuntimeError("recording exhausted: the run diverged from the recorded one")
+                msg = self.recorded[self.step - 1]
+                await self.kill.run(asyncio.sleep(0.4))  # paced so the monitor is readable; still cancellable
+            else:
+                msg = await self.kill.run(self._call(messages))
+        except asyncio.CancelledError:
+            self.log.emit("llm.cancelled", step=self.step, reason=self.kill.reason)
+            raise
         self.log.emit("llm.response", step=self.step, content=msg.get("content"),
                       tool_calls=[{"name": c["function"]["name"], "args": c["function"]["arguments"]}
                                   for c in msg.get("tool_calls") or []], cost_inr=round(self.cost_inr, 4))

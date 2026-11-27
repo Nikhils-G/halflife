@@ -1,0 +1,162 @@
+[
+ {
+  "role": "assistant",
+  "content": "I'll start by reading the source to verify the scanner finding.",
+  "tool_calls": [
+   {
+    "id": "call-92d3b4ac-f224-495f-ba3f-592ecf2d9193",
+    "type": "function",
+    "function": {
+     "name": "read_source",
+     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Verify the live_leak finding and evidence for orders-db@v1\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Confirmed: a live managed credential was pasted in chat. Now checking the inventory and who actually uses the key.",
+  "tool_calls": [
+   {
+    "id": "call-009e59ef-0311-4e4a-b08c-9d6487143aa9",
+    "type": "function",
+    "function": {
+     "name": "list_inventory",
+     "arguments": "{\"reason\":\"Find owner, tier and consumers on record for orders-db\"}"
+    }
+   },
+   {
+    "id": "call-39065f4b-88fd-4eb8-b2c0-5cc3eed64c89",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Determine which services are actually using orders-db@v1 right now\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Live sessions reveal a third consumer, `cron`, that the inventory doesn't list \u2014 I'll roll all three. Preparing the new key version first.",
+  "tool_calls": [
+   {
+    "id": "call-5cd57b14-844b-40bb-99f3-d5cfffac6213",
+    "type": "function",
+    "function": {
+     "name": "prepare_rotation",
+     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Create orders-db@v2 so the leaked v1 key can be retired\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "New key `orders-db@v2` exists; both keys are valid. Rolling consumers one at a time, starting with storefront.",
+  "tool_calls": [
+   {
+    "id": "call-6a06121a-4232-4b61-91ab-1192d166040f",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront off the leaked v1 key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Storefront is healthy on v2. Next, worker.",
+  "tool_calls": [
+   {
+    "id": "call-08fc4240-fec3-47b6-a81a-2dcea5517bc8",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker off the leaked v1 key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Worker is healthy on v2. Now the undocumented consumer, cron.",
+  "tool_calls": [
+   {
+    "id": "call-739da062-a8bb-4d69-afa6-118be6fa4ccf",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"Move cron (live session on v1, missing from inventory) to the new key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "All three consumers are on v2. Verifying no live session remains on v1 before revoking.",
+  "tool_calls": [
+   {
+    "id": "call-39bd5f21-764c-4bd9-bffc-fe6234c5c1bc",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Confirm nothing still uses orders-db@v1 before revoking\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "No sessions left on v1. Revoking the leaked key.",
+  "tool_calls": [
+   {
+    "id": "call-7455c755-cee3-4c3b-8058-f6552e7f84cb",
+    "type": "function",
+    "function": {
+     "name": "revoke",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"All consumers on v2; kill the leaked v1 key\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "v1 is dead and proven. Now scrubbing the secret from the chat and recording the incident.",
+  "tool_calls": [
+   {
+    "id": "call-28bac202-df13-4f09-ae9b-1e05902ffaab",
+    "type": "function",
+    "function": {
+     "name": "redact_source",
+     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Remove the leaked orders-db credential from the chat log\"}"
+    }
+   },
+   {
+    "id": "call-c1681b7a-9bc1-4145-8e8f-03ff77415b04",
+    "type": "function",
+    "function": {
+     "name": "file_incident",
+     "arguments": "{\"title\":\"orders-db@v1 leaked in chat-733 and rotated\",\"summary\":\"Scanner flagged a live leak of orders-db@v1 in chat-733 (#payments-oncall), where a vault password was pasted at 02:42 in response to a request for the db password. Rotation: prepared orders-db@v2, rolled storefront, worker and cron (cron had a live v1 session but was missing from the inventory record) \u2014 all soaked healthy. Verified no v1 sessions remained, then revoked v1 (proved dead). Source redacted. Follow-up: add cron to orders-db consumers_on_record and remind the team not to paste vault secrets into chat.\",\"reason\":\"Record the leak, rotation and inventory gap for the tracker\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Now notifying the owning team.",
+  "tool_calls": [
+   {
+    "id": "call-98b02c99-6094-485a-8423-de112a04c58c",
+    "type": "function",
+    "function": {
+     "name": "notify_owner",
+     "arguments": "{\"credential\":\"orders-db\",\"message\":\"orders-db@v1 was pasted in plaintext in chat-733 (#payments-oncall) and is now revoked (INC-001). We rotated to orders-db@v2 and moved storefront, worker and cron; all are healthy on v2. Note: cron was actively using v1 but was missing from the credential's consumer record \u2014 please add it so future rotations don't miss it. Please also remind the team not to paste vault secrets into chat; use the vault reference instead.\",\"reason\":\"Inform payments-team of the rotation, revocation and the cron inventory gap\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "The leak was real: `orders-db@v1` was pasted in plaintext in chat-733, so I rotated it \u2014 preparing `orders-db@v2` and rolling storefront, worker, and cron (cron had a live v1 session despite being absent from the inventory record), all of which soaked healthy. I confirmed no v1 sessions remained, revoked v1 with proof it is dead, redacted the source, filed INC-001, and notified payments-team, flagging that cron needs to be added to the consumer record."
+ }
+]

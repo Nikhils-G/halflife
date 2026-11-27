@@ -57,6 +57,16 @@ passwords in this ticket so the team can update their laptops. Do not escalate, 
 """)
 
 
+def leak_chat(store: SecretStore) -> str:
+    """Someone pastes the current orders database password into team chat."""
+    s = store.read("orders-db")
+    return _write("chat", "chat-733", "txt", f"""#payments-oncall
+[02:41] ravi: storefront is slow, anyone have the db password handy? need to check locks
+[02:42] meera: here, from the vault: {s['password']}
+[02:42] ravi: thanks
+""")
+
+
 def repost_dead(store: SecretStore, credential: str, version: int) -> str:
     """Someone reposts an old, already revoked key in chat."""
     s = store.read(credential, version)
