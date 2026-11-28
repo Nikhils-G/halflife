@@ -156,7 +156,7 @@ async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool 
         await rt.engine.cleanup()
     ok, n, _ = verify(rt.log.path)
     print(f"\n  trace: {rt.log.path}  ({n} records, chain {'intact' if ok else 'BROKEN'})")
-    print(f"  Monitor stays up at http://127.0.0.1:{MONITOR_PORT}. Ctrl+C to exit.")
+    print(f"  Monitor stays up at http://127.0.0.1:{MONITOR_PORT}. Ctrl+C to exit.", flush=True)
     try:
         await serving
     finally:
@@ -180,7 +180,7 @@ async def ingest(report: Path, mode: str) -> None:
         await asyncio.sleep(0.1)
         printer.cancel()
         await rt.engine.http.aclose()
-    print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}")
+    print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
 async def _drain(q: asyncio.Queue):
@@ -198,6 +198,7 @@ def replay(run_id: str) -> None:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(line_buffering=True)  # status lines must show up even when output is piped
     load_dotenv()
     p = argparse.ArgumentParser(prog="halflife", description="Leaked credential to revoked, unattended.")
     sub = p.add_subparsers(dest="cmd", required=True)
