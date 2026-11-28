@@ -136,7 +136,7 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 function row(cls,ts){const r=el('div','row '+cls);const h=el('div','h');h.append(el('span','t',tm(ts)));r.append(h);tape.append(r);
  if(!SNAP)window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});return r}
 function args(a){return Object.entries(a||{}).map(([k,v])=>k+'='+(String(v).length>60?String(v).slice(0,60)+'…':v)).join(', ')}
-function startClock(ts){clockStart=ts;$('#clock').classList.remove('done');clearInterval(clockTimer);if(SNAP)return;
+function startClock(ts){clockStart=ts;$('#clock').classList.remove('done');clearInterval(clockTimer);if(SNAP){$('#clock').textContent=fmt(Date.now()/1000-ts);return}
  clockTimer=setInterval(()=>$('#clock').textContent=fmt(Date.now()/1000-clockStart),250)}
 function stopClock(ts){clearInterval(clockTimer);if(clockStart){lastRevoke=fmt(ts-clockStart);$('#clock').textContent=lastRevoke;$('#clock').classList.add('done')}clockStart=null}
 function heldClock(){if(!clockStart)return;clearInterval(clockTimer);clockStart=null;$('#clock').textContent=lastRevoke||'held';if(lastRevoke)$('#clock').classList.add('done')}

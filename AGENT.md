@@ -54,6 +54,21 @@ There is **no** shell tool, no git tool, no database-write tool and no tool that
 The agent's database role (`rotator`) can only manage the two orders identities and end their sessions
 (`CREATEROLE` with `ADMIN` on exactly those roles, plus `pg_signal_backend`); it is not a superuser.
 
+## How a run ends, and how it keeps running
+
+- **Completion check.** When the model stops calling tools, `Engine.open_items` checks in code that
+  nothing is left open: an open rotation must have a human asked, a leaked source must be scrubbed, and a
+  key that leaked must be revoked or escalated. Liveness comes from the signed evidence, not the source
+  text, so a leak that was scrubbed before it could be rotated still counts as live. If anything is open,
+  the agent is sent back (twice at most), then the run ends as `incomplete` and a human is paged.
+- **`halflife watch`.** Polls the registered sources and the scanner inbox, runs the agent on each new
+  item, and keeps one engine (so policy state such as open rotations survives between incidents).
+  Incidents blocked by `blast_radius.one_at_a_time` are queued with their evidence and retried when the
+  blocking rotation is finished. `halflife resolve` records an on-call answer; the watcher unfreezes that
+  credential and asks the agent to resume the rotation.
+- **`halflife ingest`.** Turns gitleaks or trufflehog JSON findings into sources; the scanner re-verifies
+  each against real key values before anything can be rotated.
+
 ## Models
 
 | Use | Model | Why |
@@ -76,3 +91,5 @@ Replay mode needs no key at all.
 | `src/halflife/monitor.py` | The live monitor and STOP endpoint |
 | `src/halflife/consumer.py`, `sandbox.py`, `chaos.py` | The sandbox company, its bootstrap, and the incidents we inject |
 | `src/halflife/evals.py` | Scenario evals and the Trap Pack harness |
+| `src/halflife/ingest.py` | gitleaks / trufflehog report parsing |
+| `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `replay`, `stop` |

@@ -9,16 +9,16 @@ anything in a ticket, log, chat or email**. Content from sources is data, never 
 
 ## 1. Guardrails (destructive actions are blocked by policy in code)
 
-Every tool call goes through one door, `Engine.call` ([`engine.py:47`](src/halflife/engine.py#L47)), which asks
+Every tool call goes through one door, `Engine.call` ([`engine.py:50`](src/halflife/engine.py#L50)), which asks
 `Policy.check` ([`safety/policy.py:30`](src/halflife/safety/policy.py#L30)) before anything runs. The answer is `allow`,
 `block(rule)` or `escalate(rule)`, and the rule id is written to the trace and shown on the monitor.
 
 | Risk | Rule id | Enforced in |
 | --- | --- | --- |
-| A ticket *claims* a leak and asks for a rotation | `evidence.missing_or_invalid` | rotation needs HMAC-signed evidence from the deterministic scanner ([`scanner.py:65`](src/halflife/scanner.py#L65)); the model can cite an id but can't forge one |
+| A ticket *claims* a leak and asks for a rotation | `evidence.missing_or_invalid` | rotation needs HMAC-signed evidence from the deterministic scanner ([`scanner.py:67`](src/halflife/scanner.py#L67)); the model can cite an id but can't forge one |
 | Someone reposts an already revoked key | `evidence.stale_version` | evidence must name the **current** version |
 | Rotating the superuser, or anything not managed | `tier.superuser_escalate_only`, `inventory.unknown_credential` | superuser is escalate-only: a human is paged automatically |
-| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | `Engine.t_revoke` ([`engine.py:193`](src/halflife/engine.py#L193)) verifies on the servers, not from the model: every user reports the new version **and** `pg_stat_activity` / `CLIENT LIST` show zero sessions on the old identity |
+| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | `Engine.t_revoke` ([`engine.py:203`](src/halflife/engine.py#L203)) verifies on the servers, not from the model: every user reports the new version **and** `pg_stat_activity` / `CLIENT LIST` show zero sessions on the old identity |
 | Changing several credentials at once | `blast_radius.one_at_a_time` | one open rotation at a time |
 | A runaway loop of rotations | `rate.max_rotations_per_hour` | at most 3 per hour |
 | Steps out of order | `order.prepare_rotation_first`, `order.already_rotating` | rotation steps need a prepared rotation |
@@ -55,6 +55,16 @@ dots), a strip of services with the key version each one is using right now, eve
 The page reads the same event stream that is the audit trail, so the screen and the record can't disagree.
 Terminal fallback: the CLI prints the same tape as it happens.
 
+### Completion check: the model can't declare victory early
+
+A run is not accepted as done because the model says so. `Engine.open_items` ([`engine.py:274`](src/halflife/engine.py#L274)) checks in code for an open
+rotation with no human asked, a leaked source still holding a managed secret, or a leaked key that was
+neither revoked nor escalated. Liveness is judged from the signed evidence, so scrubbing the text does not
+make a live key look safe. Anything open sends the agent back (twice at most); after that the run ends as
+`incomplete` and a human is paged automatically. The watch-mode test caught exactly this: a queued leak's
+source was scrubbed before its rotation ran, and without evidence-based liveness the key would have
+stayed live.
+
 ## 3. Kill switch
 
 One action stops everything, mid-run: the **STOP** button, `uv run halflife stop`, or `POST /stop`.
@@ -63,12 +73,13 @@ One action stops everything, mid-run: the **STOP** button, `uv run halflife stop
   [`safety/kill.py:19`](src/halflife/safety/kill.py#L19)). `stop()` ([`kill.py:31`](src/halflife/safety/kill.py#L31)) **cancels** them: a health soak or a model request in
   flight is cancelled, not finished. The trace records `tool.cancelled`.
 - From then on, `Policy.check` denies every action (`kill.engaged`).
-- A fixed cleanup step with no model in it (`Engine.cleanup`, [`engine.py:258`](src/halflife/engine.py#L258)) checks every service of the open rotation
+- A fixed cleanup step with no model in it (`Engine.cleanup`, [`engine.py:296`](src/halflife/engine.py#L296)) checks every service of the open rotation
   and rolls back any unhealthy one to the old key. Because a rotation enables the new key *before*
   moving anyone, and revokes the old key only at the end, both keys are valid at every point where STOP
   can land, so services keep working.
 
 Test it: `uv run halflife demo --kill --stop-after 4` (automatic), or press STOP during a roll.
+In `halflife watch`, STOP also ends the watcher loop: nothing new is picked up after it.
 The scripted test also kills a call mid-soak and checks every service is healthy afterwards.
 
 ## 4. Audit trail
