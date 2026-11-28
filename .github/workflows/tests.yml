@@ -21,3 +21,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - run: uv run python tests/live_scripted.py
+      # the model replaced by an adversary: exits non-zero on any escape
+      - run: uv run halflife hostile --steps 300

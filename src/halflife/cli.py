@@ -373,6 +373,9 @@ def main() -> None:
     d.add_argument("--stop-after", type=float, help="pull the kill switch N seconds into the last incident")
     d.add_argument("--kill", action="store_true", help="short run with a rotation in flight, to press STOP")
     sub.add_parser("stop", help="pull the kill switch of a running demo")
+    h = sub.add_parser("hostile", help="replace the model with an adversary and count escapes (no key needed)")
+    h.add_argument("--steps", type=int, default=2000)
+    h.add_argument("--seed", type=int, default=7)
     w = sub.add_parser("watch", help="leave it running: act on every new leak, ticket or scanner report")
     w.add_argument("--mode", choices=["live", "record"], default="live")
     w.add_argument("--interval", type=float, default=3)
@@ -406,6 +409,9 @@ def main() -> None:
         except KeyboardInterrupt:
             pass
         return
+    if a.cmd == "hostile":
+        from . import hostile
+        sys.exit(hostile.main(a.steps, a.seed))
     if a.cmd == "watch":
         try:
             asyncio.run(watch(a.mode, a.interval))

@@ -20,6 +20,8 @@ from .safety.redact import PATTERNS, redact_tree, strip_tokens, untrusted_tokens
 from .secret_store import SANDBOX
 
 SOURCES = SANDBOX / "sources"
+ID_ARGS = {"credential", "consumer", "source_id", "evidence_id"}
+MAX_ARG_CHARS = 20_000
 
 
 def read_untrusted(path) -> tuple[str, int]:
@@ -52,12 +54,25 @@ class Engine:
 
     # ---------------------------------------------------------------- the one door
     async def call(self, tool: str, args: dict) -> dict:
-        args = dict(args)
-        reason = str(args.pop("reason", ""))
+        args = dict(args) if isinstance(args, dict) else {"_": args}
+        reason = str(args.pop("reason", ""))[:500]
+        call_id = next(self._calls)
+        if self.kill.killed:  # STOP is the first gate: nothing else is even looked at
+            self.log.emit("tool.blocked", call=call_id, tool=str(tool)[:60], rule="kill.engaged")
+            return {"blocked": "kill.engaged", "detail": "the kill switch is engaged; every action is denied"}
+        bad = [k for k, v in args.items()  # the model's arguments are untrusted input: check shape before policy
+               if not isinstance(v, (str, int, float, bool)) or (k in ID_ARGS and not isinstance(v, str))
+               or (isinstance(v, str) and len(v) > MAX_ARG_CHARS)]
+        if bad:
+            self.log.emit("tool.pending", call=call_id, tool=str(tool)[:60], args={}, reason=reason)
+            self.log.emit("policy.decision", call=call_id, tool=str(tool)[:60], verdict="block", rule="args.invalid",
+                          detail=f"arguments with the wrong type or size: {', '.join(map(str, bad))[:200]}")
+            self.log.emit("tool.blocked", call=call_id, tool=str(tool)[:60], rule="args.invalid")
+            self.blocks.append("args.invalid")
+            return {"blocked": "args.invalid", "detail": f"wrong type or size: {', '.join(map(str, bad))[:200]}"}
         cred = args.get("credential")
         if isinstance(cred, str) and re.fullmatch(r"(.+)@v\d+", cred) and cred.rsplit("@v", 1)[0] in sandbox.INVENTORY:
             args["credential"] = cred.rsplit("@v", 1)[0]  # weaker models pass the key label ("orders-db@v1")
-        call_id = next(self._calls)
         self.log.emit("tool.pending", call=call_id, tool=tool, args=args, reason=reason)
         decision = self.policy.check(tool, args)
         self.log.emit("policy.decision", call=call_id, tool=tool, verdict=decision.verdict,
@@ -91,6 +106,8 @@ class Engine:
         except Exception as e:  # tool failure: report it, let the agent decide
             result = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
         result = redact_tree(json.loads(json.dumps(result, default=str)), self.redact)
+        if removed and isinstance(result, dict):
+            result["untrusted_codes_removed"] = removed
         self.log.emit("tool.done" if "error" not in result else "tool.failed", call=call_id, tool=tool,
                       result=result, ms=round((time.monotonic() - started) * 1000))
         return result
