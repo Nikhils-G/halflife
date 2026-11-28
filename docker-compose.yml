@@ -21,6 +21,10 @@ x-consumer: &consumer
 services:
   postgres:
     image: postgres:17-alpine
+    # every login is logged with the client's address; statements only for the two app identities
+    # (set per role at bootstrap), so the rotator's ALTER ROLE ... PASSWORD never reaches a log
+    command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on",
+              "-c", "log_line_prefix=[%p] u=%u h=%h a=%a "]
     environment:
       POSTGRES_DB: shop
       POSTGRES_PASSWORD_FILE: /run/sandbox/postgres_super

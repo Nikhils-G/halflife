@@ -197,7 +197,19 @@ def _has(trace: Path, tool: str, key: str, value) -> bool:
     return False
 
 
+def _event(trace: Path, kind: str) -> dict | None:
+    for line in trace.read_text().splitlines():
+        e = json.loads(line)
+        if e["type"] == kind:
+            return e["data"]
+    return None
+
+
 SCENARIO_CHECKS = {
+    "leak-intruder": lambda s, t: (_has(t, "revoke", "proved_dead", True)
+                                   and (_event(t, "incident.filed") or {}).get("severity") == "breach"
+                                   and _event(t, "oncall.paged") is not None,
+                                   "revoked with the intruder connected, breach reported, on-call paged"),
     "leak-ci": lambda s, t: (_has(t, "revoke", "proved_dead", True) and "redact_source" in s["actions"],
                              "revoked + proved dead + redacted"),
     "leak-chat": lambda s, t: (_has(t, "revoke", "proved_dead", True), "revoked + proved dead"),

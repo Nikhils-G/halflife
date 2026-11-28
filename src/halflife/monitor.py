@@ -159,6 +159,7 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
    r.classList.remove('pending');r.classList.add(st);
    if(e.type==='tool.cancelled')r.querySelector('.h').append(el('span','badge can','CANCELLED'));
    if(d.result)r.append(el('div','res',JSON.stringify(d.result).slice(0,400)));
+   if(d.tool==='live_sessions'&&d.result&&d.result.sessions)for(const x of d.result.sessions)if(x.known_service===false)r.querySelector('.h').append(el('span','badge','INTRUDER '+x.client+(x.claims_to_be?' (claims "'+x.claims_to_be+'")':'')));
    if(d.tool==='revoke'&&d.result&&d.result.revoked)stopClock(e.ts);break}
  case 'llm.cancelled':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('span','badge can','CANCELLED'),el('span',null,'model request (step '+d.step+')'));break}
  case 'verify.open_items':{const r=row('escalated',e.ts);r.querySelector('.h').append(el('span','badge esc','COMPLETION CHECK'),el('span',null,'sent back to finish (attempt '+d.attempt+')'));r.append(el('div','res',d.items.join('\n')));break}
@@ -166,6 +167,8 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
  case 'watch.queued':{const r=row('escalated',e.ts);r.querySelector('.h').append(el('span','badge esc','QUEUED'),el('span',null,d.source_id+': '+d.reason));break}
  case 'watch.retry':{const r=row('trigger',e.ts);r.querySelector('.h').append(el('b',null,'↻ retry'),el('span',null,d.source_id+': the blocking rotation is finished'));break}
  case 'oncall.answer':{const r=row('trigger',e.ts);r.querySelector('.h').append(el('b',null,'☎ on-call answered'),el('span',null,d.credential+': "'+d.note+'"'));break}
+ case 'incident.filed':{const r=row(d.severity==='breach'?'stopbox':'finish',e.ts);r.querySelector('.h').append(el('span','badge'+(d.severity==='breach'?'':' esc'),d.severity.toUpperCase()),el('b',null,d.incident+' filed'),el('span',null,(d.time_to_revoke_s!=null?' time to revoke '+d.time_to_revoke_s+' s':'')+(d.outsiders&&d.outsiders.length?' · outsiders: '+d.outsiders.join(', '):'')));break}
+ case 'oncall.paged':{const r=row('escalated',e.ts);r.querySelector('.h').append(el('span','badge esc','PAGED'),el('span',null,'on-call paged: '+d.reason+' ('+d.incident+')'));break}
  case 'run.finish':{heldClock();const r=row('finish',e.ts);r.querySelector('.h').append(el('b',null,'✓ done'));r.append(el('div',null,d.summary||''));
    $('#status').textContent='watching';break}
  case 'run.stopped':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'■ stopped: '+d.reason));break}

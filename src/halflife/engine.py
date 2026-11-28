@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from . import sandbox
+from . import accesslog, incidents, sandbox
 from .drivers import PostgresDriver, ValkeyDriver
 from .safety.policy import OUTBOUND_TEXT, Policy
 from .safety.redact import strip_tokens, untrusted_tokens
@@ -112,7 +112,7 @@ class Engine:
         path = self._source_path(source_id)
         raw, bad = read_untrusted(path)
         self.untrusted |= untrusted_tokens(raw)
-        findings = self.scanner.scan(source_id, raw)
+        findings = self.scanner.scan(source_id, raw, path.stat().st_mtime)
         cited = {f.get("evidence_id") for f in findings}
         for ev in self.scanner.evidence.values():  # evidence outlives redaction: the key is live until revoked
             if ev.source_id == source_id and ev.id not in cited \
@@ -155,6 +155,22 @@ class Engine:
             if self.store.read(credential, v)["identity"] == identity:
                 return _label(credential, v)
         return f"{credential}@unknown"
+
+    async def t_access_log(self, credential: str):
+        """Who used this database key since it was exposed: sessions, statement counts, failed logins."""
+        if sandbox.CREDENTIALS.get(credential, ("",))[0] != "postgres":
+            raise ValueError(f"the access log covers database credentials; use live_sessions for {credential}")
+        _, pair = sandbox.CREDENTIALS[credential]
+        exposed = [e.exposed_at for e in self.scanner.evidence.values() if e.credential == credential]
+        since = min(exposed) - 5 if exposed else time.time() - 900
+        lines = await asyncio.to_thread(accesslog.read_postgres, since)
+        services = sandbox.service_addrs()
+        proof = self.proof_at.get(credential)
+        clients = accesslog.summarise(lines, set(pair), lambda addr: self._client_label(addr, services),
+                                      None if services is None else set(sandbox.SERVICES),
+                                      proof + 1.0 if proof else None)  # our own proof login is not an outsider
+        return {"credential": credential, "since": time.strftime("%H:%M:%S", time.localtime(since)),
+                "clients": clients, "note": "failed_logins after a revoke mean someone else still holds the old key"}
 
     async def t_health(self, consumer: str):
         return await self._health(consumer)
@@ -273,11 +289,31 @@ class Engine:
         return {"source_id": source_id, "redacted": hits}
 
     async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
+        # the facts come from the audit log, not from the model
+        facts = incidents.project(incidents.current_run(self.log.path))
+        cred = credential if credential in sandbox.CREDENTIALS else facts["credential"]
+        if cred and sandbox.CREDENTIALS[cred][0] == "postgres" and any(
+                e.credential == cred for e in self.scanner.evidence.values()):
+            try:  # code asks the server who used the key, whether or not the model thought to
+                incidents.merge_access(facts, (await self.t_access_log(cred))["clients"])
+                incidents.finalise(facts)
+            except Exception as e:
+                facts["access_log_error"] = f"{type(e).__name__}: {str(e)[:120]}"
         folder = SANDBOX / "tracker"
         folder.mkdir(exist_ok=True)
         inc = f"INC-{next(self.incidents):03d}"
-        (folder / f"{inc}.md").write_text(f"# {inc}: {title}\n\nFiled by Halflife (automated agent).\n\n{summary}\n")
-        return {"incident": inc}
+        (folder / f"{inc}.md").write_text(self.redact(incidents.render(inc, title, summary, facts)))
+        (folder / f"{inc}.json").write_text(self.redact(json.dumps(
+            {"id": inc, "run": self.log.run_id, "title": title, "summary": summary, **facts}, indent=1)))
+        outsiders = sorted(facts["outsiders"])
+        self.log.emit("incident.filed", incident=inc, severity=facts["severity"], credential=cred,
+                      time_to_revoke_s=facts["time_to_revoke_s"], outsiders=outsiders)
+        if facts["severity"] == "breach":  # a human must know; paged without freezing anything
+            await self._page_human(f"{inc}: BREACH. Outside client(s) {', '.join(outsiders)} used {facts['leaked_key']} "
+                                   f"before it was revoked. Review what they accessed.", None)
+            self.log.emit("oncall.paged", incident=inc, reason="breach")
+        return {"incident": inc, "severity": facts["severity"], "outsiders": outsiders,
+                "note": "a timeline and the outsider activity were appended from the audit log"}
 
     async def t_notify_owner(self, credential: str, message: str):
         owner = sandbox.INVENTORY.get(credential, {}).get("owner", "security-team")

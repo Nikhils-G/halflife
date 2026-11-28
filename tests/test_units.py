@@ -202,3 +202,68 @@ def test_can_login_counts_only_auth_failures_as_dead(monkeypatch):
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", down)
     with pytest.raises(psycopg.OperationalError):  # a dead server is not a dead key
         asyncio.run(d.can_login("orders_a", "old"))
+
+
+# ---------------------------------------------------------------- access log
+PG_LOG = """\
+2026-11-28T16:29:51.892923050Z [131] u=orders_a h=172.18.0.6 a=storefront LOG:  statement: COMMIT
+2026-11-28T16:29:51.981442368Z [132] u=orders_a h=172.18.0.4 a=cron LOG:  execute <unnamed>: INSERT INTO orders (item) VALUES ($1)
+2026-11-28T16:29:52.121526518Z [140] u=[unknown] h=172.18.0.1 a=[unknown] LOG:  connection received: host=172.18.0.1 port=38064
+2026-11-28T16:29:52.149941539Z [140] u=orders_a h=172.18.0.1 a=[unknown] LOG:  connection authorized: user=orders_a database=shop application_name=worker
+2026-11-28T16:29:52.154293400Z [140] u=orders_a h=172.18.0.1 a=worker LOG:  statement: SELECT count(*) FROM orders
+2026-11-28T16:29:53.154293400Z [140] u=orders_a h=172.18.0.1 a=worker LOG:  statement: SELECT * FROM "customers" WHERE 1=1
+2026-11-28T16:29:54.182832378Z [141] u=orders_a h=172.18.0.1 a=[unknown] FATAL:  password authentication failed for user "orders_a"
+2026-11-28T16:29:58.182832378Z [142] u=orders_a h=172.18.0.1 a=[unknown] FATAL:  password authentication failed for user "orders_a"
+2026-11-28T16:29:58.300000000Z [143] u=rotator h=172.18.0.1 a=[unknown] LOG:  connection authorized: user=rotator database=shop
+""".splitlines()
+
+
+def test_access_log_separates_outsiders_and_ignores_our_own_proof_login():
+    from halflife.accesslog import _ts, summarise
+
+    services = {"172.18.0.6": "storefront", "172.18.0.4": "cron"}
+    label = lambda addr: services.get(addr, "external-1")  # noqa: E731
+    proof = _ts("2026-11-28T16:29:54.182832378Z")  # the first refusal is Halflife proving the key dead
+    out = {c["client"]: c for c in summarise(PG_LOG, {"orders_a", "orders_b"}, label,
+                                            set(services.values()), proof + 1.0)}
+    ext = out["external-1"]
+    assert ext["known_service"] is False and ext["sessions"] == 1
+    assert ext["statements"] == {"SELECT orders": 1, "SELECT customers": 1}  # verb + table only, no raw SQL
+    assert ext["failed_logins"] == 1  # the later retry with the dead key, not our proof
+    assert "statements" not in out["cron"] and out["cron"]["known_service"] is True  # heartbeats are noise
+    assert all(c != "rotator" for c in out)  # only the leaked identities are reported
+
+
+# ---------------------------------------------------------------- incident projection
+def test_incident_facts_come_from_the_audit_log():
+    from halflife.incidents import project
+
+    ev = lambda seq, kind, **data: {"seq": seq, "ts": 1000.0 + seq, "type": kind, "data": data}  # noqa: E731
+    events = [
+        ev(1, "trigger", source_id="ci-4471", message="Scanner alert: ..."),
+        ev(2, "run.start", trigger="x"),
+        ev(3, "tool.done", tool="live_sessions", result={"sessions": [
+            {"key": "orders-db@v1", "client": "storefront", "known_service": True, "count": 1},
+            {"key": "orders-db@v1", "client": "external-1", "known_service": False, "count": 1, "claims_to_be": "worker"}]}),
+        ev(4, "tool.done", tool="prepare_rotation", result={"prepared": True, "old_key": "orders-db@v1", "new_key": "orders-db@v2"}),
+        ev(5, "tool.done", tool="roll_consumer", result={"rolled": True, "consumer": "storefront", "now_on": "orders-db@v2"}),
+        ev(30, "tool.done", tool="revoke", result={"revoked": True, "key": "orders-db@v1", "proved_dead": True,
+                                                   "outsider_sessions_cut": ["external-1"]}),
+    ]
+    f = project(events)
+    assert f["severity"] == "breach" and f["credential"] == "orders-db" and f["time_to_revoke_s"] == 29
+    o = f["outsiders"]["external-1"]
+    assert o["claims_to_be"] == "worker" and o["cut_by_revoke"] is True
+    assert "storefront" not in f["outsiders"]  # our own services are never outsiders
+    assert project(events[:2] + events[3:5])["severity"] == "exposure"  # no outside client seen
+
+
+def test_current_run_keeps_the_alert_that_started_it(tmp_path):
+    from halflife.incidents import current_run
+
+    log = EventLog("r", root=tmp_path)
+    log.emit("run.start")
+    log.emit("run.finish")
+    log.emit("trigger", source_id="ci-1")  # the next run's alert lands before its run.start
+    log.emit("run.start")
+    assert [e["type"] for e in current_run(log.path)] == ["trigger", "run.start"]

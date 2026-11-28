@@ -1,10 +1,17 @@
 """Chaos: the incidents the demo and the evals inject into the sandbox."""
+import asyncio
 import json
+import re
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import httpx
+import psycopg
 
 from . import sandbox
+from .drivers import PG
 from .secret_store import SANDBOX, SecretStore
 
 SOURCES = SANDBOX / "sources"
@@ -107,3 +114,46 @@ async def fix_consumer(consumer: str) -> dict:
     port = sandbox.SERVICES[consumer]
     async with httpx.AsyncClient(timeout=10) as http:
         return (await http.post(f"http://127.0.0.1:{port}/chaos/clear")).json()
+
+
+LEAKED_URL = re.compile(r"postgres(?:ql)?://([^:/\s]+):([^@\s]+)@")
+
+
+async def intruder(source: Path, minutes: float = 5.0) -> None:
+    """A bot that scraped the leaked database URL. It logs in calling itself "worker" (a real service's
+    name), looks around, and keeps retrying when it is cut off. Attackers use leaked keys within minutes."""
+    m = LEAKED_URL.search(source.read_text(errors="replace"))
+    if not m:
+        return
+    user, password = m[1], m[2]
+    deadline = time.monotonic() + minutes * 60
+    while time.monotonic() < deadline:
+        try:
+            async with await psycopg.AsyncConnection.connect(**PG, user=user, password=password,
+                                                             application_name="worker", autocommit=True,
+                                                             connect_timeout=3) as conn:
+                await conn.execute("SELECT count(*) FROM orders")
+                await conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 20")
+                while time.monotonic() < deadline:
+                    await asyncio.sleep(2)
+                    await conn.execute("SELECT count(*) FROM orders")
+        except (psycopg.Error, OSError):
+            await asyncio.sleep(3)  # cut off, or the key is dead: try again, like a real bot
+
+
+def leak_with_intruder(store: SecretStore) -> str:
+    """The CI leak, plus a bot that has already scraped it (for `halflife chaos leak-intruder`)."""
+    sid = leak_ci(store)
+    spawn_intruder(SOURCES / "ci" / f"{sid}.log")
+    return sid
+
+
+def spawn_intruder(source: Path, minutes: float = 5.0) -> int:
+    """Run the intruder in the background, outliving this command (for `halflife chaos leak-intruder`)."""
+    proc = subprocess.Popen([sys.executable, "-m", "halflife.chaos", "intruder", str(source), str(minutes)],
+                            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return proc.pid
+
+
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "intruder":
+    asyncio.run(intruder(Path(sys.argv[2]), float(sys.argv[3])))

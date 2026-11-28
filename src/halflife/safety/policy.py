@@ -5,7 +5,7 @@ check() returns allow, block(rule) or escalate(rule). Rule ids appear in the tra
 import time
 from dataclasses import dataclass
 
-READ_TOOLS = {"list_inventory", "read_source", "live_sessions", "health", "service_logs"}
+READ_TOOLS = {"list_inventory", "read_source", "live_sessions", "access_log", "health", "service_logs"}
 ACTION_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source",
                 "file_incident", "notify_owner", "escalate"}
 ROTATION_STEPS = {"roll_consumer", "rollback_consumer", "revoke"}

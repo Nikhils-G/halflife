@@ -66,11 +66,9 @@ async def main():
     check("live sessions reveal cron", any(x["client"] == "cron" and x["key"] == "orders-db@v1" for x in s["sessions"]), s)
     r = await eng.call("roll_consumer", {"credential": "orders-db", "consumer": "cron", "reason": "forgotten consumer"})
     check("rolled cron", r.get("rolled") is True, r)
-    # an outsider logs in with the leaked v1 password and pretends to be one of our services
-    import psycopg
-    from halflife.drivers import PG
-    intruder = await psycopg.AsyncConnection.connect(**PG, user=v1["identity"], password=v1["password"],
-                                                     application_name="worker", autocommit=True)
+    # the intruder bot scrapes the leaked URL from the CI log, logs in calling itself "worker" and looks around
+    bot = asyncio.create_task(chaos.intruder(SANDBOX / "sources" / "ci" / f"{sid}.log", 2))
+    await asyncio.sleep(3)
     s = await eng.call("live_sessions", {"credential": "orders-db", "reason": "who is on v1"})
     ext = [x for x in s["sessions"] if x["key"] == "orders-db@v1"]
     check("outsider flagged by address despite its fake name",
@@ -79,11 +77,17 @@ async def main():
     r = await eng.call("revoke", {"credential": "orders-db", "reason": "all services on v2"})
     check("revoked v1 and proved it dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
     check("an outsider on the old key does not block revoke", r.get("outsider_sessions_cut") == [ext[0]["client"]], r)
-    try:
-        await intruder.execute("SELECT 1")
-        check("revoke cut the outsider off", False)
-    except psycopg.Error:
-        check("revoke cut the outsider off", True)
+    await asyncio.sleep(4)  # the bot keeps retrying the dead key every 3 s
+    al = await eng.call("access_log", {"credential": "orders-db", "reason": "who used the leaked key"})
+    out = [c for c in al.get("clients", []) if c["client"] == ext[0]["client"]]
+    check("access log shows what the outsider ran", bool(out) and out[0]["statements"].get("SELECT orders", 0) >= 1, al)
+    check("access log shows failed logins with the dead key (not our own proof)",
+          bool(out) and out[0]["failed_logins"] >= 1, al)
+    inc = await eng.call("file_incident", {"title": "orders-db leaked in CI", "summary": "scripted", "reason": "x"})
+    check("incident severity computed by code: breach", inc.get("severity") == "breach"
+          and inc.get("outsiders") == [ext[0]["client"]], inc)
+    check("on-call paged for the breach", '"oncall.paged"' in log.path.read_text())
+    bot.cancel()
 
     print("4. after the fact")
     check("completion check: unscrubbed source is open", any("redact it" in i for i in eng.open_items(sid)))

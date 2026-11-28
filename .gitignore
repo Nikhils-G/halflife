@@ -11,3 +11,5 @@ __pycache__/
 .venv/
 .pytest_cache/
 dist/
+context-session.md
+code-map.md

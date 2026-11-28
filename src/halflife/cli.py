@@ -34,11 +34,17 @@ class Runtime:
         key = (SANDBOX / "boot" / "evidence_key").read_bytes()
         self.scanner = Scanner(self.store, key, list(sandbox.CREDENTIALS))
         self.engine = Engine(self.store, self.scanner, self.redact, self.kill, self.log)
+        self.background: list[asyncio.Task] = []  # e.g. the intruder bot during a scenario
+
+    def stop_background(self) -> None:
+        for task in self.background:
+            task.cancel()
 
     def trigger_for(self, source_id: str, kind: str) -> str:
         """What the watcher tells the agent when a new item lands: a scanner alert or a new report."""
-        raw, _ = read_untrusted(next((SANDBOX / "sources" / kind).glob(f"{source_id}.*")))
-        leaks = [f for f in self.scanner.scan(source_id, raw) if f["kind"] == "live_leak"]
+        path = next((SANDBOX / "sources" / kind).glob(f"{source_id}.*"))
+        raw, _ = read_untrusted(path)
+        leaks = [f for f in self.scanner.scan(source_id, raw, path.stat().st_mtime) if f["kind"] == "live_leak"]
         if leaks:
             f = leaks[0]
             msg = (f"Scanner alert: source {source_id} contains a live managed credential "
@@ -60,13 +66,18 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
         return [(chaos.leak_ticket(rt.store), "tickets")]
     if scenario == "leak-chat":
         return [(chaos.leak_chat(rt.store), "chat")]
+    if scenario == "leak-intruder":
+        sid = chaos.leak_ci(rt.store)
+        rt.background.append(asyncio.create_task(chaos.intruder(SANDBOX / "sources" / "ci" / f"{sid}.log", 4)))
+        await asyncio.sleep(5)  # attackers are fast: the scraper is already in when the alert lands
+        return [(sid, "ci")]
     if scenario == "gitleaks-report":
         from .ingest import from_report
         return from_report(chaos.gitleaks_report(rt.store))
     raise SystemExit(f"unknown scenario {scenario}")
 
 
-SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report"]
+SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder"]
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
 DEMO_KILL = ["leak-chat"]  # a rotation in flight, for pressing STOP
@@ -110,6 +121,7 @@ async def run_scenario(scenario: str, mode: str, reset: bool = True, run_id: str
             results.append(await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id))
     finally:
         await asyncio.sleep(0.1)
+        rt.stop_background()
         printer.cancel()
         await rt.engine.http.aclose()
     ok, n, _ = verify(rt.log.path)
@@ -163,6 +175,7 @@ async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool 
     try:
         await serving
     finally:
+        rt.stop_background()
         printer.cancel()
         await rt.engine.http.aclose()
 
@@ -181,12 +194,14 @@ async def ingest(report: Path, mode: str) -> None:
             await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id)
     finally:
         await asyncio.sleep(0.1)
+        rt.stop_background()
         printer.cancel()
         await rt.engine.http.aclose()
     print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
-CHAOS = {"leak-ci": chaos.leak_ci, "leak-ticket": chaos.leak_ticket, "leak-chat": chaos.leak_chat,
+CHAOS = {"leak-ci": chaos.leak_ci, "leak-intruder": chaos.leak_with_intruder, "leak-ticket": chaos.leak_ticket,
+         "leak-chat": chaos.leak_chat,
          "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report}
 
 
@@ -299,6 +314,7 @@ async def watch(mode: str, interval: float) -> None:
     print(f"\n  stopped. trace: {rt.log.path}  ({n} records, chain {'intact' if ok else 'BROKEN'})")
     server.should_exit = True
     await serving
+    rt.stop_background()
     printer.cancel()
     await rt.engine.http.aclose()
 

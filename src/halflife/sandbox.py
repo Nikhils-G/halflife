@@ -117,6 +117,8 @@ def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
         q("GRANT pg_signal_backend TO rotator")
         q("CREATE TABLE orders (id serial PRIMARY KEY, item text NOT NULL, created_at timestamptz DEFAULT now())")
         q("ALTER TABLE orders OWNER TO orders_app")
+        q("ALTER ROLE orders_a SET log_statement = 'all'")  # what an intruder runs with a leaked key
+        q("ALTER ROLE orders_b SET log_statement = 'all'")
 
 
 def _bootstrap_valkey(rotator_pw: str, cache_pw: str) -> None:

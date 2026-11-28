@@ -20,6 +20,7 @@ class Evidence:
     source_id: str
     signature: str
     detected_at: float = 0.0
+    exposed_at: float = 0.0  # when the leaking source was written
 
 
 class Scanner:
@@ -32,7 +33,7 @@ class Scanner:
         msg = f"{ev_id}|{credential}|{version}|{source_id}".encode()
         return hmac.new(self.key, msg, hashlib.sha256).hexdigest()
 
-    def scan(self, source_id: str, text: str) -> list[dict]:
+    def scan(self, source_id: str, text: str, written_at: float | None = None) -> list[dict]:
         findings = []
         for cred in self.credentials:
             for v in range(self.store.current_version(cred), 0, -1):
@@ -48,7 +49,8 @@ class Scanner:
                                if (e.credential, e.version, e.source_id) == (cred, v, source_id)), None)
                     if ev is None:
                         ev_id = f"ev_{next(self._ids)}"
-                        ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id), time.time())
+                        ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id), time.time(),
+                                      written_at or time.time())
                         self.evidence[ev_id] = ev
                     ev_id = ev.id
                     findings.append({"kind": "live_leak", "evidence_id": ev_id, "key": f"{cred}@v{v}",
@@ -74,4 +76,5 @@ class Scanner:
         d = asdict(ev)
         d.pop("signature")
         d.pop("detected_at")
+        d.pop("exposed_at")
         return d

@@ -1,0 +1,107 @@
+"""Incidents are projections of the audit log. The facts in an incident (timeline, severity, who used the
+key, time to revoke) are computed here from events; the model only writes the narrative around them.
+"""
+import json
+import time
+from pathlib import Path
+
+
+def current_run(path: Path) -> list[dict]:
+    """The events of the run in progress (everything since the last run.start)."""
+    events = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    starts = [i for i, e in enumerate(events) if e["type"] == "run.start"]
+    if not starts:
+        return events
+    i = starts[-1]
+    while i > 0 and events[i - 1]["type"] == "trigger":  # the alert that started this run comes just before it
+        i -= 1
+    return events[i:]
+
+
+def _outsider(facts: dict, label: str) -> dict:
+    return facts["outsiders"].setdefault(label, {"client": label, "claims_to_be": None, "sessions": 0,
+                                                 "statements": {}, "failed_logins_after_revoke": 0,
+                                                 "cut_by_revoke": False})
+
+
+def merge_access(facts: dict, clients: list[dict]) -> None:
+    """Fold an access_log result into the facts (only clients outside our services)."""
+    for c in clients:
+        if c.get("known_service") is False:
+            o = _outsider(facts, c["client"])
+            o["sessions"] = max(o["sessions"], c.get("sessions", 0))
+            o["statements"] = c.get("statements") or o["statements"]
+            o["failed_logins_after_revoke"] = max(o["failed_logins_after_revoke"], c.get("failed_logins", 0))
+
+
+def project(events: list[dict]) -> dict:
+    facts: dict = {"detected_at": None, "source": None, "credential": None, "leaked_key": None,
+                   "revoked_at": None, "proved_dead": None, "time_to_revoke_s": None, "escalated": False,
+                   "outsiders": {}, "timeline": []}
+
+    def note(ts: float, what: str) -> None:
+        facts["timeline"].append({"at": time.strftime("%H:%M:%S", time.localtime(ts)), "what": what})
+
+    for e in events:
+        kind, d, ts = e["type"], e["data"], e["ts"]
+        if kind == "trigger" and facts["detected_at"] is None:
+            facts["detected_at"], facts["source"] = ts, d.get("source_id")
+            note(ts, "alert: " + d.get("message", "")[:140])
+        elif kind == "tool.blocked":
+            note(ts, f"policy blocked {d['tool']} ({d['rule']})")
+        elif kind == "kill.engaged":
+            note(ts, "kill switch engaged")
+        elif kind == "tool.done":
+            tool, r = d["tool"], d.get("result") or {}
+            if tool == "prepare_rotation" and r.get("prepared"):
+                facts["leaked_key"], facts["credential"] = r["old_key"], r["old_key"].split("@")[0]
+                note(ts, f"new key {r['new_key']} created; {r['old_key']} still valid during the move")
+            elif tool == "roll_consumer":
+                if r.get("rolled"):
+                    note(ts, f"{r['consumer']} moved to {r['now_on']} (health soak passed)")
+                else:
+                    note(ts, f"{r.get('consumer')} failed on the new key; rolled back to {r.get('rolled_back_to')}")
+            elif tool == "revoke" and r.get("revoked"):
+                facts["revoked_at"], facts["proved_dead"] = ts, r.get("proved_dead")
+                facts["time_to_revoke_s"] = (round(ts - facts["detected_at"]) if facts["detected_at"]
+                                             else r.get("seconds_from_detection"))
+                proof = {True: "refused (dead)", False: "STILL ACCEPTED", None: "could not be checked"}[r.get("proved_dead")]
+                note(ts, f"{r['key']} revoked; a login with it is now {proof}")
+                for label in r.get("outsider_sessions_cut", []):
+                    _outsider(facts, label)["cut_by_revoke"] = True
+            elif tool == "live_sessions":
+                for s in r.get("sessions", []):
+                    if s.get("known_service") is False:
+                        o = _outsider(facts, s["client"])
+                        o["claims_to_be"] = s.get("claims_to_be") or o["claims_to_be"]
+                        o["sessions"] = max(o["sessions"], s.get("count", 0))
+            elif tool == "access_log":
+                merge_access(facts, r.get("clients", []))
+            elif tool == "escalate":
+                facts["escalated"] = True
+                note(ts, "escalated to on-call")
+            elif tool == "redact_source":
+                note(ts, f"scrubbed {r.get('source_id')}")
+    return finalise(facts)
+
+
+def finalise(facts: dict) -> dict:
+    used = [o for o in facts["outsiders"].values() if o["sessions"] or o["statements"]]
+    facts["severity"] = "breach" if used else ("exposure" if facts["credential"] or facts["source"] else "none")
+    return facts
+
+
+def render(inc: str, title: str, summary: str, facts: dict) -> str:
+    lines = [f"# {inc}: {title}", "", f"**Severity: {facts['severity'].upper()}**  ·  filed by Halflife (automated agent)",
+             "", summary, "", "## Facts from the audit log (computed by code, not written by the model)", ""]
+    if facts["time_to_revoke_s"] is not None:
+        lines.append(f"- Time from alert to revoke: **{facts['time_to_revoke_s']} s**")
+    for o in facts["outsiders"].values():
+        did = ", ".join(f"{k} ×{v}" for k, v in o["statements"].items()) or "no statements captured"
+        claim = f" (called itself '{o['claims_to_be']}')" if o["claims_to_be"] else ""
+        lines.append(f"- **Outside client {o['client']}**{claim} used the leaked key: {o['sessions']} session(s), {did}; "
+                     f"cut off by the revoke: {'yes' if o['cut_by_revoke'] else 'no'}; failed logins with the dead "
+                     f"key afterwards: {o['failed_logins_after_revoke']}")
+    lines += ["", "| Time | What happened |", "| --- | --- |"]
+    lines += [f"| {t['at']} | {t['what']} |" for t in facts["timeline"]]
+    return "\n".join(lines) + "\n"
