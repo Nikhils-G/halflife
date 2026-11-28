@@ -150,11 +150,12 @@ class LLM:
         return msg
 
 
-async def run_agent(engine, llm: LLM, trigger: str, log) -> dict:
+async def run_agent(engine, llm: LLM, trigger: str, log, source_id: str | None = None) -> dict:
     """One unattended run from trigger to result."""
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": trigger}]
     log.emit("run.start", trigger=trigger, model=MODEL, mode=llm.mode)
     seen: dict[str, int] = {}
+    nudges = 0
     for _ in range(MAX_STEPS):
         if llm.cost_inr > BUDGET_INR:
             log.emit("run.stopped", reason=f"cost budget ₹{BUDGET_INR} exceeded")
@@ -162,6 +163,20 @@ async def run_agent(engine, llm: LLM, trigger: str, log) -> dict:
         msg = await llm.complete(messages)
         messages.append(msg)
         if not msg.get("tool_calls"):
+            open_items = engine.open_items(source_id)
+            if open_items and nudges < 2:  # the model said done; code disagrees, so send it back
+                nudges += 1
+                log.emit("verify.open_items", attempt=nudges, items=open_items)
+                messages.append({"role": "user", "content": "Completion check (automated, run by Halflife's own "
+                                 "code): these are still open:\n- " + "\n- ".join(open_items) +
+                                 "\nFinish them, or escalate if you can't."})
+                continue
+            if open_items:  # still open after two tries: stop cleanly and hand it to a human
+                await engine.call("escalate", {"question": "A run ended with open items: " + "; ".join(open_items),
+                                               "reason": "completion check failed twice"})
+                log.emit("run.incomplete", items=open_items)
+                return {"status": "incomplete", "items": open_items}
+            log.emit("verify.passed", source_id=source_id)
             log.emit("run.finish", summary=msg.get("content"), cost_inr=round(llm.cost_inr, 4),
                      cost_usd=round(llm.cost_inr / INR_PER_USD, 4))
             return {"status": "done", "summary": msg.get("content"), "cost_inr": llm.cost_inr}
@@ -178,6 +193,6 @@ async def run_agent(engine, llm: LLM, trigger: str, log) -> dict:
                     log.emit("run.stopped", reason=f"loop detected on {name}")
                     return {"status": "stopped", "reason": "loop"}
                 result = await engine.call(name, args)
-            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)})
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
     log.emit("run.stopped", reason=f"step budget of {MAX_STEPS} exhausted")
     return {"status": "stopped", "reason": "steps"}

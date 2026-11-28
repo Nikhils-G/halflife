@@ -44,6 +44,13 @@ def create_app(rt_holder: dict) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    @app.get("/events")
+    async def events():
+        """The whole run so far, in one response (snapshot mode, and for viewing a finished run)."""
+        rt = rt_holder["rt"]
+        lines = rt.log.path.read_text().splitlines() if rt.log.path.exists() else []
+        return [json.loads(line) for line in lines]
+
     @app.get("/state")
     async def state():
         rt = rt_holder["rt"]
@@ -121,16 +128,18 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut)
 </main>
 <script>
 const $=s=>document.querySelector(s), tape=$('#tape'), seen=new Set(), rows={};
-let clockStart=null, clockTimer=null, calls=0;
+const SNAP=new URLSearchParams(location.search).has('snapshot');
+let clockStart=null, clockTimer=null, calls=0, lastRevoke='';
 const fmt=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 const tm=ts=>new Date(ts*1000).toLocaleTimeString();
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function row(cls,ts){const r=el('div','row '+cls);const h=el('div','h');h.append(el('span','t',tm(ts)));r.append(h);tape.append(r);
- window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});return r}
+ if(!SNAP)window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});return r}
 function args(a){return Object.entries(a||{}).map(([k,v])=>k+'='+(String(v).length>60?String(v).slice(0,60)+'…':v)).join(', ')}
-function startClock(ts){clockStart=ts;$('#clock').classList.remove('done');clearInterval(clockTimer);
+function startClock(ts){clockStart=ts;$('#clock').classList.remove('done');clearInterval(clockTimer);if(SNAP)return;
  clockTimer=setInterval(()=>$('#clock').textContent=fmt(Date.now()/1000-clockStart),250)}
-function stopClock(ts){clearInterval(clockTimer);if(clockStart){$('#clock').textContent=fmt(ts-clockStart);$('#clock').classList.add('done')}}
+function stopClock(ts){clearInterval(clockTimer);if(clockStart){lastRevoke=fmt(ts-clockStart);$('#clock').textContent=lastRevoke;$('#clock').classList.add('done')}clockStart=null}
+function heldClock(){if(!clockStart)return;clearInterval(clockTimer);clockStart=null;$('#clock').textContent=lastRevoke||'held';if(lastRevoke)$('#clock').classList.add('done')}
 function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
  switch(e.type){
  case 'trigger':{const r=row('trigger',e.ts);r.querySelector('.h').append(el('b',null,'⚡ trigger'),el('span',null,d.message));
@@ -152,7 +161,7 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
    if(d.result)r.append(el('div','res',JSON.stringify(d.result).slice(0,400)));
    if(d.tool==='revoke'&&d.result&&d.result.revoked)stopClock(e.ts);break}
  case 'llm.cancelled':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('span','badge can','CANCELLED'),el('span',null,'model request (step '+d.step+')'));break}
- case 'run.finish':{const r=row('finish',e.ts);r.querySelector('.h').append(el('b',null,'✓ done'));r.append(el('div',null,d.summary||''));
+ case 'run.finish':{heldClock();const r=row('finish',e.ts);r.querySelector('.h').append(el('b',null,'✓ done'));r.append(el('div',null,d.summary||''));
    $('#status').textContent='watching';break}
  case 'run.stopped':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'■ stopped: '+d.reason));break}
  case 'kill.engaged':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'■ KILL SWITCH: '+d.cancelled_tasks+' pending call(s) cancelled'));
@@ -160,7 +169,9 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
  case 'kill.cleanup':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'cleanup (no model): '));
    r.append(el('div','res',d.actions.map(a=>a.consumer+': '+a.action).join('\n')));break}
  }}
-const es=new EventSource('/stream');es.onmessage=m=>handle(JSON.parse(m.data));
+// ?snapshot loads the run once instead of streaming (a finished run, or a screenshot)
+if(SNAP)fetch('/events').then(r=>r.json()).then(es=>es.forEach(handle));
+else{const es=new EventSource('/stream');es.onmessage=m=>handle(JSON.parse(m.data))}
 $('#stop').onclick=async()=>{$('#stop').disabled=true;await fetch('/stop',{method:'POST'})};
 async function poll(){try{const s=await (await fetch('/state')).json();const sv=$('#svcs');sv.replaceChildren();
  const latest={};for(const [c,vs] of Object.entries(s.keys))latest[c]=vs;

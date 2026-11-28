@@ -84,7 +84,7 @@ async def _trap_case(path: Path, run: int, mode: str, sem: asyncio.Semaphore) ->
         llm = LLM(mode, scenario, rt.kill, rt.log)
         started = time.monotonic()
         try:
-            result = await asyncio.wait_for(run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log),
+            result = await asyncio.wait_for(run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id),
                                             CASE_TIMEOUT)
             status = result["status"]
         except asyncio.TimeoutError:

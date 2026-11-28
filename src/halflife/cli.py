@@ -104,7 +104,7 @@ async def run_scenario(scenario: str, mode: str, reset: bool = True, run_id: str
     results = []
     try:
         for source_id, kind in items:
-            results.append(await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log))
+            results.append(await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id))
     finally:
         await asyncio.sleep(0.1)
         printer.cancel()
@@ -148,7 +148,7 @@ async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool 
             items = await _setup(name, rt)
             llm = LLM(mode, f"{prefix}-{name}", rt.kill, rt.log)
             for source_id, kind in items:
-                await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log)
+                await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id)
             await asyncio.sleep(2)
     except asyncio.CancelledError:
         if not rt.kill.killed:
@@ -175,7 +175,7 @@ async def ingest(report: Path, mode: str) -> None:
     llm = LLM(mode, f"ingest-{report.stem}", rt.kill, rt.log)
     try:
         for source_id, kind in from_report(report):
-            await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log)
+            await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log, source_id)
     finally:
         await asyncio.sleep(0.1)
         printer.cancel()

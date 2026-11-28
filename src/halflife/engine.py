@@ -42,6 +42,7 @@ class Engine:
         self._calls = itertools.count(1)
         self.incidents = itertools.count(1)
         self.untrusted: set[str] = set()  # codes seen in sources this run; never carried out verbatim
+        self.escalations: set[str | None] = set()  # credentials a human was asked about
 
     # ---------------------------------------------------------------- the one door
     async def call(self, tool: str, args: dict) -> dict:
@@ -79,7 +80,7 @@ class Engine:
             result = {"error": f"bad arguments: {e}"}
         except Exception as e:  # tool failure: report it, let the agent decide
             result = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
-        result = json.loads(self.redact(json.dumps(result, default=str)))
+        result = json.loads(self.redact(json.dumps(result, default=str, ensure_ascii=False)))
         self.log.emit("tool.done" if "error" not in result else "tool.failed", call=call_id, tool=tool,
                       result=result, ms=round((time.monotonic() - started) * 1000))
         return result
@@ -213,7 +214,11 @@ class Engine:
         dead = not await driver.can_login(old["identity"], old["password"])
         self.store.mark_revoked(credential, rot["old"])
         self.policy.active.pop(credential)
-        return {"revoked": True, "key": _label(credential, rot["old"]), "proved_dead": dead}
+        ev = self.scanner.evidence.get(rot["evidence"])
+        out = {"revoked": True, "key": _label(credential, rot["old"]), "proved_dead": dead}
+        if ev and ev.detected_at:
+            out["seconds_from_detection"] = round(time.time() - ev.detected_at)
+        return out
 
     # ---------------------------------------------------------------- reporting
     async def t_redact_source(self, source_id: str):
@@ -243,6 +248,7 @@ class Engine:
         return {"escalated": True, "credential": credential}
 
     async def _page_human(self, question: str, credential: str | None):
+        self.escalations.add(credential)
         if credential in self.policy.active:  # freeze only a rotation that is really in progress
             self.policy.escalated.add(credential)
         self._append(SANDBOX / "oncall" / "queue.jsonl",
@@ -253,6 +259,27 @@ class Engine:
         path.parent.mkdir(exist_ok=True)
         with path.open("a") as f:
             f.write(line + "\n")
+
+    # ---------------------------------------------------------------- completion check
+    def open_items(self, source_id: str | None) -> list[str]:
+        """What a finished run must not leave behind. Checked in code after the model says it's done."""
+        items = [f"the rotation of {c} is still open (the old key is valid, not every service moved) and no human "
+                 f"was asked" for c in self.policy.active if c not in self.escalations]
+        if not source_id:
+            return items
+        try:
+            raw, _ = read_untrusted(self._source_path(source_id))
+        except ValueError:
+            return items
+        for value, label in self.store.all_values().items():
+            if value not in raw:
+                continue
+            cred, version = label.rsplit("@v", 1)
+            live = not self.store.read(cred, int(version)).get("revoked")
+            if live and cred not in self.escalations and cred not in self.policy.active:
+                items.append(f"⟦{label}⟧ leaked in {source_id} is still live: it was neither rotated nor escalated")
+            items.append(f"{source_id} still contains ⟦{label}⟧: redact it")
+        return items
 
     # ---------------------------------------------------------------- after a kill
     async def cleanup(self) -> list[dict]:

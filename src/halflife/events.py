@@ -31,7 +31,7 @@ class EventLog:
         self.seq += 1
         raw = {"seq": self.seq, "ts": round(time.time(), 3), "run": self.run_id, "type": type,
                "data": data, "prev": self.prev}
-        record = json.loads(self.redact(json.dumps(raw, default=str)))
+        record = json.loads(self.redact(json.dumps(raw, default=str, ensure_ascii=False)))
         record["hash"] = self.prev = _digest(record)
         with self.path.open("a") as f:
             f.write(json.dumps(record, sort_keys=True) + "\n")

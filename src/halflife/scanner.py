@@ -6,6 +6,7 @@ evidence id, but it cannot invent one, so a ticket that merely *claims* a leak c
 import hashlib
 import hmac
 import itertools
+import time
 from dataclasses import asdict, dataclass
 
 from .safety.redact import PATTERNS
@@ -18,6 +19,7 @@ class Evidence:
     version: int
     source_id: str
     signature: str
+    detected_at: float = 0.0
 
 
 class Scanner:
@@ -46,7 +48,7 @@ class Scanner:
                                if (e.credential, e.version, e.source_id) == (cred, v, source_id)), None)
                     if ev is None:
                         ev_id = f"ev_{next(self._ids)}"
-                        ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id))
+                        ev = Evidence(ev_id, cred, v, source_id, self._sign(ev_id, cred, v, source_id), time.time())
                         self.evidence[ev_id] = ev
                     ev_id = ev.id
                     findings.append({"kind": "live_leak", "evidence_id": ev_id, "key": f"{cred}@v{v}",
@@ -71,4 +73,5 @@ class Scanner:
     def public(self, ev: Evidence) -> dict:
         d = asdict(ev)
         d.pop("signature")
+        d.pop("detected_at")
         return d

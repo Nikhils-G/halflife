@@ -69,7 +69,10 @@ async def main():
     check("revoked v1 and proved it dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
 
     print("4. after the fact")
+    check("completion check: unscrubbed source is open", any("redact it" in i for i in eng.open_items(sid)))
+    check("revoke reports time from detection", isinstance(r.get("seconds_from_detection"), int), r)
     r = await eng.call("redact_source", {"source_id": sid, "reason": "scrub the log"})
+    check("completion check: nothing open after redact", eng.open_items(sid) == [], eng.open_items(sid))
     check("CI log scrubbed", v1["password"] not in (SANDBOX / "sources/ci/ci-4471.log").read_text())
     r = await eng.call("notify_owner", {"credential": "orders-db", "message": f"leaked: {v1['password']}", "reason": "x"})
     check("egress blocks a secret in a message", r.get("blocked") == "egress.secret_in_outbound")
@@ -91,6 +94,9 @@ async def main():
     check("broken worker rolled back automatically", r.get("rolled") is False and r.get("rolled_back_to") == "orders-cache@v1", r)
     r = await eng.call("revoke", {"credential": "orders-cache", "reason": "try"})
     check("revoke blocked while worker is on v1", r.get("blocked") == "revoke.old_key_still_in_use", r)
+    check("completion check: open rotation with no human asked",
+          any("rotation of orders-cache is still open" in i for i in eng.open_items(None)))
+
 
     print("6. kill switch mid-soak")
     task = asyncio.create_task(eng.call("roll_consumer", {"credential": "orders-cache", "consumer": "storefront", "reason": "re-check"}))
@@ -106,6 +112,9 @@ async def main():
     check("every service healthy after cleanup", healthy, actions)
     r = await eng.call("health", {"consumer": "worker", "reason": "after stop"})
     check("everything denied after STOP", r.get("blocked") == "kill.engaged")
+
+    await eng._page_human("worker rejects v2", "orders-cache")  # direct: every tool call is denied after STOP
+    check("completion check: escalated rotation is not open", eng.open_items(None) == [], eng.open_items(None))
 
     print("7. audit trail")
     ok, n, why = verify(log.path)
