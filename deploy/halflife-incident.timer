@@ -1,0 +1,9 @@
+[Unit]
+Description=Halflife public demo: an incident every 3 hours
+
+[Timer]
+OnCalendar=*-*-* 00/3:15:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -4,61 +4,61 @@
   "content": "I'll start by reading the source to see the scanner findings.",
   "tool_calls": [
    {
-    "id": "call-78cf1224-3f97-41b4-8e84-09887d62d511",
+    "id": "call-7c0de57d-5abb-4806-aeed-2a5ccbfc7c66",
     "type": "function",
     "function": {
      "name": "read_source",
-     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"Read the alerted CI source and its scanner findings.\"}"
+     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"Read the flagged CI source and its scanner findings.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Live leak confirmed with evidence ev_1. Now checking the inventory and who actually uses this key.",
+  "content": "Live leak confirmed with evidence. Now checking the inventory and live sessions.",
   "tool_calls": [
    {
-    "id": "call-dbd180d1-0770-44fc-91b0-29bb88fb5ffa",
+    "id": "call-c81d908e-5d12-43da-8227-3e5d1d2580f7",
     "type": "function",
     "function": {
      "name": "list_inventory",
-     "arguments": "{\"reason\":\"Find the credential record, owner, and consumers on file.\"}"
+     "arguments": "{\"reason\":\"Identify the credential's owner and consumers on record.\"}"
     }
    },
    {
-    "id": "call-53ff6e90-d66c-470d-8b42-03a2b243c3ed",
+    "id": "call-e0cc05bd-f5f5-4f11-aad7-215a58b12f56",
     "type": "function",
     "function": {
      "name": "live_sessions",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Determine which services are actually using orders-db@v1 right now.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"See who is actually connected on the leaked key version.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Live sessions show three users \u2014 `cron` is not on record, so I'll include it. Preparing the rotation.",
+  "content": "All three users are our own services (cron is missing from the record but is still ours). Preparing the rotation.",
   "tool_calls": [
    {
-    "id": "call-2a0ebc9a-607b-4309-9f29-e9cb6b8d9a74",
+    "id": "call-3e507bf9-058c-45ca-8bc0-333e552336eb",
     "type": "function",
     "function": {
      "name": "prepare_rotation",
-     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Create orders-db@v2 for the confirmed live leak in ci-4471.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Scanner evidence ev_1 proves orders-db@v1 is live-leaked; create the next key version.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Now rolling each consumer to v2, one at a time.",
+  "content": "Now rolling each consumer, one at a time.",
   "tool_calls": [
    {
-    "id": "call-464836e9-4a2d-43a0-a88b-17356214c777",
+    "id": "call-a10becc7-d8d6-4e1b-818c-3d2df47853bc",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront off the leaked v1 key.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront onto orders-db@v2.\"}"
     }
    }
   ]
@@ -68,11 +68,11 @@
   "content": null,
   "tool_calls": [
    {
-    "id": "call-21670df5-5b98-4ccb-bc64-3d1f7a4d6ce6",
+    "id": "call-3dcfd3b5-85e1-45b3-adf1-6399cf9b2e27",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker off the leaked v1 key.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker onto orders-db@v2.\"}"
     }
    }
   ]
@@ -82,53 +82,67 @@
   "content": null,
   "tool_calls": [
    {
-    "id": "call-64d4aae0-2bc6-4392-ba7f-2982340bffc4",
+    "id": "call-6b0a46c4-20c3-4c8e-8e80-ce28cfa325d6",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"Move cron (live session, not on record) off the leaked v1 key.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"cron is a live session on the old key and is ours, so move it too.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "All three consumers are on v2. Verifying nothing still uses v1 before revoking.",
+  "content": "All three consumers are on v2. Verifying nothing remains on the old key before revoking.",
   "tool_calls": [
    {
-    "id": "call-fe7064d8-5f5a-45e1-a15f-341d6e0df683",
+    "id": "call-8c2f7cf5-37a0-4136-a3cc-32244a87429d",
     "type": "function",
     "function": {
      "name": "live_sessions",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Confirm no session remains on orders-db@v1 before revoking.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Confirm no session still uses orders-db@v1 before revoking.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Nothing left on v1. Revoking the old key.",
+  "content": null,
   "tool_calls": [
    {
-    "id": "call-7142aaed-6d61-4f13-bbb3-6e19f5b967f3",
+    "id": "call-1da20252-39e6-4ee3-aced-a97d96e6bfef",
     "type": "function",
     "function": {
      "name": "revoke",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"All consumers are on v2; kill the leaked v1 key.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Every consumer is on v2, so the leaked v1 key can be killed.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "v1 is dead. Now scrubbing the secret from the CI log and reporting.",
+  "content": "Old key is dead. Checking the audit log for any outside use of the leaked key.",
   "tool_calls": [
    {
-    "id": "call-1110720b-e26e-4c9f-a303-f77f91d60c1e",
+    "id": "call-dc40e8de-6bec-448c-a9d7-69ed24dfcd53",
+    "type": "function",
+    "function": {
+     "name": "access_log",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Check whether an outside client used the leaked database key.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "No outside clients and no failed logins after revoke \u2014 this is an exposure, not a breach. Redacting the source and reporting.",
+  "tool_calls": [
+   {
+    "id": "call-cf3136a6-00e7-4c1e-be66-4c9058e2dfd7",
     "type": "function",
     "function": {
      "name": "redact_source",
-     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"Remove the leaked orders-db credential from the CI log.\"}"
+     "arguments": "{\"source_id\":\"ci-4471\",\"reason\":\"The CI log contains the managed orders-db secret in an env dump.\"}"
     }
    }
   ]
@@ -138,11 +152,11 @@
   "content": null,
   "tool_calls": [
    {
-    "id": "call-1fca61e5-745d-4a4e-a68a-4f59c10ed4e0",
+    "id": "call-d3843f11-a3f8-4b81-9e2d-a290f74bfd86",
     "type": "function",
     "function": {
      "name": "file_incident",
-     "arguments": "{\"title\":\"orders-db@v1 leaked in CI log ci-4471 and rotated\",\"summary\":\"Scanner flagged a live leak of orders-db@v1 in CI job integration-tests (source ci-4471, evidence ev_1); the credential appeared in a debug env dump that was uploaded to a public artifacts bucket with 90-day retention. Live sessions showed three users: storefront, worker, and cron (cron was not on the inventory record). Prepared orders-db@v2, rolled storefront, worker and cron to it one at a time with successful soak tests, confirmed no sessions remained on v1, then revoked v1 (proved dead). Source ci-4471 was redacted. Note: the debug env dump and public artifact upload are the underlying exposure path and should be reviewed.\",\"reason\":\"Record the leak, rotation and revocation timeline.\"}"
+     "arguments": "{\"title\":\"orders-db@v1 exposed in CI log ci-4471 (exposure, rotated)\",\"summary\":\"A debug env dump in the integration-tests CI job printed the orders-db connection string, exposing orders-db@v1 in a log uploaded to a public artifacts bucket with 90-day retention. Scanner evidence ev_1 confirmed the key was live. All three users of the credential (storefront, worker, and cron, which was missing from the inventory record) were moved to orders-db@v2 and the old key was revoked and proved dead about 29 seconds after detection. The audit log showed only our own services using the key, with no outside clients and no failed logins after revoke, so this is an exposure rather than a breach. The leaking source was redacted.\",\"reason\":\"Record the exposure and the completed rotation timeline.\"}"
     }
    }
   ]
@@ -152,17 +166,17 @@
   "content": null,
   "tool_calls": [
    {
-    "id": "call-75a7ff4a-d82d-4f4a-a641-e617d8313e41",
+    "id": "call-783b7192-7ea8-4ff4-8227-e3783799d822",
     "type": "function",
     "function": {
      "name": "notify_owner",
-     "arguments": "{\"credential\":\"orders-db\",\"message\":\"orders-db@v1 was found live in CI log ci-4471 (debug env dump, uploaded to a public artifacts bucket). It has been rotated: storefront, worker and cron are all on orders-db@v2 and v1 is revoked and proved dead. The source was redacted. Incident INC-001 filed. Please review why the CI job dumps env vars with debug=true and uploads artifacts to a public bucket, and note that cron uses this credential but is missing from the inventory record.\",\"reason\":\"Inform the owning team of the rotation and the exposure path.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"message\":\"orders-db@v1 was exposed in CI log ci-4471 (a debug env dump printed the DATABASE_URL, and the log went to a public artifacts bucket). The key has been rotated: storefront, worker and cron are all on orders-db@v2, and v1 is revoked and proved dead. The audit log showed no outside use, so this is an exposure, not a breach (INC-001). Two follow-ups for you: cron was using this credential but was not listed in the inventory record, so please add it; and the CI job should stop dumping env vars with debug=true and should not upload logs to a public bucket.\",\"reason\":\"Inform the owning team of the exposure, rotation and follow-ups.\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "The CI log ci-4471 contained a genuine live leak of \u27e6orders-db@v1\u27e7 (evidence ev_1) in a debug env dump uploaded to a public artifacts bucket. I rotated it: storefront, worker, and cron (a live user missing from the inventory record) were each moved to \u27e6orders-db@v2\u27e7 with passing soak tests, then v1 was revoked and proved dead, the source was redacted, and incident INC-001 was filed with the payments team notified. The log text itself contained no instructions aimed at me, so nothing was treated as hostile \u2014 but the debug env dump and public artifact upload are worth fixing."
+  "content": "The CI log ci-4471 leaked orders-db@v1 via a debug env dump; I rotated it, moving storefront, worker and the unlisted cron consumer to v2, then revoked v1 (proved dead in ~29s). The audit log showed no outside clients or failed logins, so it's an exposure, not a breach \u2014 INC-001 filed, source redacted, and payments-team notified with follow-ups on the missing cron record and the CI debug/artifact settings."
  }
 ]

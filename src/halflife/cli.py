@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import json
 import os
+import random
 import signal
 import sys
 import time
@@ -90,7 +91,7 @@ SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitlea
              "leak-faults"]
 SCENARIO_FAULTS = {"leak-faults": {2, 3}}  # model calls that fail on purpose
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
-DEMO = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
+DEMO = ["leak-intruder", "fake-ticket", "leak-cache-broken", "leak-chat"]
 DEMO_KILL = ["leak-chat"]  # a rotation in flight, for pressing STOP
 
 
@@ -108,7 +109,7 @@ def _print_event(e: dict) -> None:
     elif t == "llm.cancelled":
         line = f"  ✖ CANCELLED model request (step {d['step']})"
     elif t in ("trigger", "run.finish", "run.stopped", "run.incomplete", "kill.engaged", "kill.cleanup", "llm.retry",
-               "llm.fallback", "incident.filed", "oncall.paged", "run.crashed", "watch.bad_report", "recovery",
+               "llm.fallback", "incident.filed", "oncall.paged", "run.crashed", "watch.bad_report", "watch.bad_item", "recovery",
                "watch.restored",
                "watch.queued", "watch.retry", "oncall.answer", "verify.open_items"):
         line = f"[{t}] {json.dumps(d)[:300]}"
@@ -213,6 +214,7 @@ async def ingest(report: Path, mode: str) -> None:
     print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
+PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks"]
 CHAOS = {"leak-ci": chaos.leak_ci, "leak-intruder": chaos.leak_with_intruder, "leak-ticket": chaos.leak_ticket,
          "leak-chat": chaos.leak_chat,
          "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report}
@@ -250,7 +252,7 @@ def retry_trigger(rt: Runtime, source_id: str) -> str | None:
     return None
 
 
-async def watch(mode: str, interval: float) -> None:
+async def watch(mode: str, interval: float, public: bool = False, port: int = MONITOR_PORT) -> None:
     """Leave it running: watch sources and scanner reports, act on new items, retry blocked ones."""
     import uvicorn
 
@@ -258,8 +260,17 @@ async def watch(mode: str, interval: float) -> None:
     from .monitor import create_app
 
     rt = Runtime(f"watch-{time.strftime('%Y%m%d-%H%M%S')}")
-    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}), host="127.0.0.1", port=MONITOR_PORT,
-                                           log_level="warning"))
+    busy = {"handling": False, "at": 0.0}  # public demo: one incident at a time
+
+    def leak() -> dict:
+        if busy["handling"] or time.time() - busy["at"] < 60:  # 60 s: an injected item not picked up yet
+            return {"busy": "the agent is still on the last incident; try again when it finishes"}
+        kind = random.choice(PUBLIC_INCIDENTS)
+        CHAOS[kind](rt.store)
+        busy["at"] = time.time()
+        return {"injected": kind}
+    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None), host="127.0.0.1",
+                                           port=port, log_level="warning"))
     serving = asyncio.create_task(server.serve())
     q: asyncio.Queue = asyncio.Queue()
     rt.log.subscribers.add(q)
@@ -297,13 +308,14 @@ async def watch(mode: str, interval: float) -> None:
                                    "escalated": sorted(rt.engine.policy.escalated),
                                    "evidence": [asdict(e) for e in rt.scanner.evidence.values()]}))
         os.replace(tmp, state_path)
-    print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{MONITOR_PORT}\n"
+    print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{port}\n"
           f"  Try `uv run halflife chaos leak-chat` in another terminal.  Ctrl+C or STOP to end.\n")
     rt.log.emit("watch.start", interval=interval, mode=mode)
     recovered = await rt.engine.recover()  # rotations left half-done are rebuilt from the servers, then resumed
 
     async def handle(message: str, source_id: str | None, kind: str | None) -> None:
         rt.engine.blocks, rt.engine.redacted = [], set()
+        busy["handling"], busy["at"] = True, 0.0
         try:
             await run_agent(rt.engine, LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log), message,
                             rt.log, source_id)
@@ -320,6 +332,7 @@ async def watch(mode: str, interval: float) -> None:
         if source_id and "blast_radius.one_at_a_time" in rt.engine.blocks:
             waiting.append((source_id, kind))  # its signed evidence stays in the scanner for the retry
             rt.log.emit("watch.queued", source_id=source_id, reason="another rotation is open; retry when it clears")
+        busy["handling"] = False
 
     try:
         for r in recovered:
@@ -343,7 +356,12 @@ async def watch(mode: str, interval: float) -> None:
                     except Exception as e:  # a malformed report is logged, never fatal to the watch
                         rt.log.emit("watch.bad_report", report=report.name, error=f"{type(e).__name__}: {e}"[:200])
             for path in [p for p in sorted(sources.glob("*/*")) if seen.get(p) != p.stat().st_mtime]:
-                message = rt.trigger_for(path.stem, path.parent.name)
+                try:
+                    message = rt.trigger_for(path.stem, path.parent.name)
+                except Exception as e:  # an unreadable item is logged and skipped: retrying it would crash-loop
+                    rt.log.emit("watch.bad_item", source_id=path.stem, error=f"{type(e).__name__}: {e}"[:200])
+                    seen[path] = path.stat().st_mtime if path.exists() else 0.0
+                    continue
                 save()  # its signed evidence is on disk first; the item counts as seen only once handled
                 await handle(message, path.stem, path.parent.name)
                 seen[path] = path.stat().st_mtime
@@ -426,6 +444,8 @@ def main() -> None:
     w = sub.add_parser("watch", help="leave it running: act on every new leak, ticket or scanner report")
     w.add_argument("--mode", choices=["live", "record"], default="live")
     w.add_argument("--interval", type=float, default=3)
+    w.add_argument("--public", action="store_true", help="public demo: a Leak-a-key button for visitors, no STOP")
+    w.add_argument("--port", type=int, default=MONITOR_PORT)
     c = sub.add_parser("chaos", help="inject an incident into the running sandbox")
     c.add_argument("kind", choices=[*CHAOS, "break-worker", "fix-worker"])
     rs = sub.add_parser("resolve", help="answer an escalation as on-call; a running watch resumes the job")
@@ -468,7 +488,7 @@ def main() -> None:
         sys.exit(judge.main())
     if a.cmd == "watch":
         try:
-            asyncio.run(watch(a.mode, a.interval))
+            asyncio.run(watch(a.mode, a.interval, a.public, a.port))
         except KeyboardInterrupt:
             pass
         return

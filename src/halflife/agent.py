@@ -130,11 +130,12 @@ class LLM:
 
     async def complete(self, messages: list[dict]) -> dict:
         self.step += 1
-        self.log.emit("llm.request", step=self.step, model=MODEL, mode=self.mode, messages=len(messages))
+        self.log.emit("llm.request", step=self.step, model=self.model, mode=self.mode, messages=len(messages))
         try:
             if self.mode == "replay":
                 if self.step > len(self.recorded):
                     raise RuntimeError("recording exhausted: the run diverged from the recorded one")
+                self._replay_faults()
                 msg = self.recorded[self.step - 1]
                 await self.kill.run(asyncio.sleep(0.4))  # paced so the monitor is readable; still cancellable
             else:
@@ -142,7 +143,7 @@ class LLM:
         except asyncio.CancelledError:
             self.log.emit("llm.cancelled", step=self.step, reason=self.kill.reason)
             raise
-        self.log.emit("llm.response", step=self.step, content=msg.get("content"),
+        self.log.emit("llm.response", step=self.step, model=self.model, content=msg.get("content"),
                       tool_calls=[{"name": c["function"]["name"], "args": c["function"]["arguments"]}
                                   for c in msg.get("tool_calls") or []], cost_inr=round(self.cost_inr, 4))
         if self.mode == "record":
@@ -150,6 +151,21 @@ class LLM:
             RECORDINGS.mkdir(exist_ok=True)
             self.path.write_text(json.dumps(self.recorded, indent=1))
         return msg
+
+    def _note_failure(self, failures: int, error: str) -> None:
+        self.log.emit("llm.retry", attempt=failures, error=error)
+        if failures == 2 and FALLBACK_MODEL and self.model != FALLBACK_MODEL:
+            self.log.emit("llm.fallback", model_from=self.model, model_to=FALLBACK_MODEL, reason="two consecutive failures")
+            self.model = FALLBACK_MODEL  # a second model on the same key keeps the incident moving
+
+    def _replay_faults(self) -> None:
+        """The recorded run's injected API failures happen again on the same calls, same events, minus the waits."""
+        for failures in range(1, 5):
+            self.calls += 1
+            if self.calls not in self.faults:
+                return
+            self._note_failure(failures, f"InjectedFault: injected: model API unavailable on call {self.calls}")
+        raise InjectedFault("injected: model API unavailable four times in a row")
 
     async def _call(self, messages: list[dict]) -> dict:
         failures = 0
@@ -168,11 +184,7 @@ class LLM:
                     raise
                 err = e
             failures += 1
-            self.log.emit("llm.retry", attempt=attempt + 1, error=f"{type(err).__name__}: {str(err)[:80]}")
-            if failures == 2 and FALLBACK_MODEL and self.model != FALLBACK_MODEL:
-                self.log.emit("llm.fallback", model_from=self.model, model_to=FALLBACK_MODEL,
-                              reason="two consecutive failures")
-                self.model = FALLBACK_MODEL  # a second model on the same key keeps the incident moving
+            self._note_failure(failures, f"{type(err).__name__}: {str(err)[:80]}")
             await asyncio.sleep(2 ** attempt)
         else:
             raise err

@@ -8,19 +8,28 @@ import json
 
 import httpx
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from . import sandbox
 
 
-def create_app(rt_holder: dict) -> FastAPI:
-    """rt_holder["rt"] is the live Runtime; it can change between runs."""
+def create_app(rt_holder: dict, leak=None) -> FastAPI:
+    """rt_holder["rt"] is the live Runtime; it can change between runs.
+
+    leak, when given, makes this the public demo: visitors get a "Leak a key" button that calls it, and no STOP.
+    """
     app = FastAPI()
     http = httpx.AsyncClient(timeout=3)
 
     @app.get("/", response_class=HTMLResponse)
     async def page():
-        return PAGE
+        return PAGE.replace("__PUBLIC__", "true" if leak else "false")
+
+    @app.post("/leak")
+    async def leak_a_key():
+        if not leak:
+            return JSONResponse({"error": "only in the public demo"}, status_code=404)
+        return leak()
 
     @app.get("/stream")
     async def stream():
@@ -69,6 +78,8 @@ def create_app(rt_holder: dict) -> FastAPI:
 
     @app.post("/stop")
     async def stop():
+        if leak:  # the public demo is stopped by its operator (systemctl), not by visitors
+            return JSONResponse({"error": "STOP is disabled in the public demo"}, status_code=403)
         rt = rt_holder["rt"]
         if rt.kill.killed:
             return {"stopped": True, "already": True}
@@ -181,6 +192,13 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
 if(SNAP)fetch('/events').then(r=>r.json()).then(es=>es.forEach(handle));
 else{const es=new EventSource('/stream');es.onmessage=m=>handle(JSON.parse(m.data))}
 $('#stop').onclick=async()=>{$('#stop').disabled=true;await fetch('/stop',{method:'POST'})};
+if(__PUBLIC__){  // public demo: a leak button instead of STOP, and a word on what this is
+ const b=$('#stop');b.textContent='LEAK A KEY';b.title='Post a live password somewhere it should not be; the agent handles it on its own';
+ b.style.background='var(--accent)';b.onclick=async()=>{b.disabled=true;
+  const r=await (await fetch('/leak',{method:'POST'})).json();$('#status').textContent=r.injected?'leaked: '+r.injected:r.busy;
+  setTimeout(()=>{b.disabled=false},8000)};
+ const n=el('div',null,'Live sandbox: every credential here is throwaway, created for this demo. Press LEAK A KEY and watch the agent find, rotate, revoke and report it with nobody at the keyboard. One incident at a time.');
+ n.style.cssText='padding:8px 16px;border-bottom:1px solid var(--line);color:var(--mut)';document.querySelector('header').after(n)}
 async function poll(){try{const s=await (await fetch('/state')).json();const sv=$('#svcs');sv.replaceChildren();
  const latest={};for(const [c,vs] of Object.entries(s.keys))latest[c]=vs;
  for(const x of s.services){const d=el('div','svc');const n=el('div','n');n.append(el('span','dot'+(x.ok?'':' bad')),el('span',null,x.service));d.append(n);

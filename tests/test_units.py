@@ -375,3 +375,25 @@ def test_incident_severity_needs_a_secret_not_just_a_new_item():
         {"kind": "live_leak", "key": "orders-db@v2", "evidence_id": "ev_3"}]})]
     facts = project(leak)
     assert facts["severity"] == "exposure" and facts["credential"] == "orders-db"
+
+
+def test_replay_repeats_the_injected_model_failures(tmp_path, monkeypatch):
+    from halflife import agent
+
+    monkeypatch.setattr(agent, "RECORDINGS", tmp_path)
+    monkeypatch.setattr(agent, "FALLBACK_MODEL", "fallback-model")
+    (tmp_path / "faulty.json").write_text(json.dumps([{"content": "one"}, {"content": "two"}]))
+
+    class Log:
+        events: list = []
+
+        def emit(self, kind, **data):
+            self.events.append((kind, data))
+
+    log = Log()
+    llm = agent.LLM("replay", "faulty", KillSwitch(), log, faults={2, 3})
+    for _ in range(2):
+        asyncio.run(llm.complete([]))
+    kinds = [k for k, _ in log.events]
+    assert kinds.count("llm.retry") == 2 and kinds.count("llm.fallback") == 1  # calls 2 and 3 fail, as when recorded
+    assert log.events[-1] == ("llm.response", {**log.events[-1][1], "model": "fallback-model"})

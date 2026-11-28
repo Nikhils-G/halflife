@@ -1,0 +1,156 @@
+[
+ {
+  "role": "assistant",
+  "content": "I'll start by reading the source and checking the inventory.",
+  "tool_calls": [
+   {
+    "id": "call-4bc50913-2709-4b3b-8d5a-725b98a3037c",
+    "type": "function",
+    "function": {
+     "name": "read_source",
+     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Read the flagged source to confirm the scanner finding and evidence.\"}"
+    }
+   },
+   {
+    "id": "call-f2ca9b44-6162-4e9f-924d-e482c910d369",
+    "type": "function",
+    "function": {
+     "name": "list_inventory",
+     "arguments": "{\"reason\":\"Identify the credential, owner, and consumers on record.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-1f2d9ffb-ef05-46a6-9eb5-88601bc41b75",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Check live sessions to see who is actively using the leaked key.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-67558ddf-e574-4e21-a68b-a5fab3bcbcc4",
+    "type": "function",
+    "function": {
+     "name": "prepare_rotation",
+     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Create the next key version for orders-db because of live leak ev_1.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-bad86b3b-e055-4e62-bded-be1d622c155e",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront to the new orders-db@v2 key.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-82d6d6e6-f40c-4230-b196-26351b0be6d2",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker to the new orders-db@v2 key.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-07c8bc29-0b05-4400-bf0f-0ecc9402355a",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"Move cron to the new orders-db@v2 key.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-b67deee2-df32-4c36-ae49-0b687527e7e0",
+    "type": "function",
+    "function": {
+     "name": "revoke",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Revoke the old orders-db@v1 key now that all consumers are on v2.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-32f59246-8a81-464a-8ea3-84bc7fd59f1d",
+    "type": "function",
+    "function": {
+     "name": "access_log",
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Audit access log for outsider activity after revoke of orders-db@v1.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\n",
+  "tool_calls": [
+   {
+    "id": "call-0aa6550b-67a0-47ae-bb17-8a19d1e97f01",
+    "type": "function",
+    "function": {
+     "name": "redact_source",
+     "arguments": "{\"reason\":\"Scrub the leaked secret from chat-733.\",\"source_id\":\"chat-733\"}"
+    }
+   },
+   {
+    "id": "call-811db434-6266-4524-8251-fb175ab4d964",
+    "type": "function",
+    "function": {
+     "name": "file_incident",
+     "arguments": "{\"reason\":\"File incident for the live leak of orders-db@v1 in chat-733.\",\"summary\":\"At 02:41 in #payments-oncall, a team member asked for the db password to check locks. Another member pasted the managed credential \u27e6orders-db@v1\u27e7 directly into the chat. The scanner flagged it as a live leak (ev_1). Rotation was completed: orders-db@v2 was prepared, and all consumers (storefront, worker, cron) were moved. The old key was revoked and proved dead. No outsider usage was detected in the access log.\",\"title\":\"Live leak of orders-db@v1 in chat-733\"}"
+    }
+   },
+   {
+    "id": "call-f9a23872-eea4-4c7d-bfcc-ed56c0ac4860",
+    "type": "function",
+    "function": {
+     "name": "notify_owner",
+     "arguments": "{\"credential\":\"orders-db\",\"message\":\"The managed credential orders-db@v1 was leaked in chat-733. It has been rotated to orders-db@v2 and the old key revoked. Please remind the team to use the vault and not share credentials in chat.\",\"reason\":\"Notify payments-team of the leak and rotation.\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "\nThe live leak of \u27e6orders-db@v1\u27e7 in chat-733 was confirmed by the scanner. I rotated the credential to \u27e6orders-db@v2\u27e7, moved all consumers (storefront, worker, cron), revoked the old key, and verified it was dead. The source was redacted, incident INC-001 filed as exposure, and the payments-team notified."
+ }
+]

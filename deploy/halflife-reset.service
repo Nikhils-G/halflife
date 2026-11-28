@@ -1,0 +1,10 @@
+[Unit]
+Description=Halflife public demo: daily fresh sandbox (new credentials, empty history)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/halflife
+ExecStart=/bin/systemctl stop halflife
+# "-": a failed reset must not leave the demo stopped
+ExecStart=-/opt/halflife/.venv/bin/halflife up
+ExecStart=/bin/systemctl start halflife

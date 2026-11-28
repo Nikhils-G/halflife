@@ -1,0 +1,20 @@
+[Unit]
+Description=Halflife public demo: leaked credential to revoked, unattended
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/halflife
+# the monitor binds 127.0.0.1 only; Caddy is the only thing the internet talks to
+ExecStart=/opt/halflife/.venv/bin/halflife watch --public --port 8009
+# a crash mid-rotation is resumed on restart: open rotations are rebuilt from the servers
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

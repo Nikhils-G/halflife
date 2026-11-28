@@ -1,0 +1,9 @@
+[Unit]
+Description=Halflife public demo: inject one incident so there is always something recent to watch
+Requires=halflife.service
+After=halflife.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/halflife
+ExecStart=/bin/bash -c 'exec .venv/bin/halflife chaos "$$(shuf -n1 -e leak-intruder leak-ci leak-chat fake-ticket gitleaks)"'
