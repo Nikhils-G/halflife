@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from . import accesslog, incidents, sandbox
+from . import accesslog, github, incidents, sandbox
 from .drivers import PostgresDriver, ValkeyDriver
 from .safety.policy import OUTBOUND_TEXT, Policy
 from .safety.redact import PATTERNS, redact_tree, strip_tokens, untrusted_tokens
@@ -182,25 +182,32 @@ class Engine:
         if sandbox.CREDENTIALS.get(credential, ("",))[0] != "postgres":
             raise ValueError(f"the access log covers database credentials; use live_sessions for {credential}")
         _, pair = sandbox.CREDENTIALS[credential]
-        exposed = [e.exposed_at for e in self.scanner.evidence.values() if e.credential == credential]
-        since = min(exposed) - 5 if exposed else time.time() - 900
+        # this incident's key: the latest leak of the credential, its own login, since it was exposed. An earlier
+        # leak of the other login (already revoked, perhaps still being retried by an intruder) is another incident.
+        latest = max((e for e in self.scanner.evidence.values() if e.credential == credential),
+                     key=lambda e: e.detected_at, default=None)
+        if latest:
+            since = (latest.exposed_at or latest.detected_at) - 5
+            identities, key = {self.store.read(credential, latest.version)["identity"]}, _label(credential, latest.version)
+        else:
+            since, identities, key = time.time() - 900, set(pair), None
         lines = await asyncio.to_thread(accesslog.read_postgres, since)
         services = sandbox.service_addrs()
         # when our proof logins ran: kept with the revoked key on disk, so a restart can't turn them into an outsider
         proof = max((self.store.read(credential, v).get("proof_at") or 0
                      for v in range(1, self.store.current_version(credential) + 1)), default=0)
-        clients = accesslog.summarise(lines, set(pair), lambda addr: self._client_label(addr, services),
+        clients = accesslog.summarise(lines, identities, lambda addr: self._client_label(addr, services),
                                       None if services is None else set(sandbox.SERVICES),
                                       proof + 1.0 if proof else None)  # our own proof login is not an outsider
-        return {"credential": credential, "since": time.strftime("%H:%M:%S", time.localtime(since)),
-                "clients": clients, "note": "failed_logins after a revoke mean someone else still holds the old key"}
+        return {"credential": credential, **({"key": key} if key else {}),
+                "since": time.strftime("%H:%M:%S", time.localtime(since)), "clients": clients,
+                "note": "failed_logins after a revoke mean someone else still holds the old key"}
 
     async def t_health(self, consumer: str):
         return await self._health(consumer)
 
     async def _health(self, consumer: str) -> dict:
-        port = sandbox.SERVICES[consumer]
-        r = await self.http.get(f"http://127.0.0.1:{port}/health")
+        r = await self.http.get(f"{sandbox.SERVICES[consumer]}/health")
         return r.json()
 
     async def t_service_logs(self, consumer: str, lines: int = 30):
@@ -249,8 +256,7 @@ class Engine:
         return users, unknown
 
     async def _reload(self, consumer: str, credential: str, version: int) -> dict:
-        port = sandbox.SERVICES[consumer]
-        r = await self.http.post(f"http://127.0.0.1:{port}/reload", json={"credential": credential, "version": version})
+        r = await self.http.post(f"{sandbox.SERVICES[consumer]}/reload", json={"credential": credential, "version": version})
         r.raise_for_status()
         return r.json()
 
@@ -339,7 +345,10 @@ class Engine:
             pass
         path.write_bytes(raw)
         self.redacted.add(source_id)
-        return {"source_id": source_id, "redacted": hits, "unmanaged_secrets_redacted": unmanaged}
+        out = {"source_id": source_id, "redacted": hits, "unmanaged_secrets_redacted": unmanaged}
+        if source_id.startswith("gh-") and github.configured():  # a GitHub log can't be edited, only deleted
+            out["github_log_deleted"] = await github.delete_logs(self.http, int(source_id[3:]))
+        return out
 
     async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
         # the facts come from the audit log, not from the model
@@ -361,6 +370,9 @@ class Engine:
         outsiders = sorted(facts["outsiders"])
         self.log.emit("incident.filed", incident=inc, severity=facts["severity"], credential=cred,
                       time_to_revoke_s=facts["time_to_revoke_s"], outsiders=outsiders)
+        await self._notify(f"[Halflife] {inc} filed, severity {facts['severity'].upper()}: {self.redact(title)}"
+                           + (f" · revoked in {facts['time_to_revoke_s']} s" if facts["time_to_revoke_s"] is not None else "")
+                           + (f" · used by {', '.join(outsiders)}" if outsiders else ""))
         if facts["severity"] == "breach":  # a human must know; paged without freezing anything
             await self._page_human(f"{inc}: BREACH. Outside client(s) {', '.join(outsiders)} used {facts['leaked_key']} "
                                    f"before it was revoked. Review what they accessed.", None)
@@ -371,6 +383,7 @@ class Engine:
     async def t_notify_owner(self, credential: str, message: str):
         owner = sandbox.INVENTORY.get(credential, {}).get("owner", "security-team")
         self._append(SANDBOX / "chat" / f"{owner}.log", f"[Halflife, automated] {message}")
+        await self._notify(f"[Halflife → {owner}] {message}")
         return {"notified": owner}
 
     async def t_escalate(self, question: str, credential: str | None = None):
@@ -388,7 +401,22 @@ class Engine:
         self.paged.add(key)
         self._append(SANDBOX / "oncall" / "queue.jsonl", json.dumps(
             {"ts": time.time(), "credential": credential, "update": not new, "question": self.redact(question)}))
+        await self._notify(f"[Halflife → on-call]{' update:' if not new else ''} {self.redact(question)}")
         return new
+
+    async def _notify(self, text: str) -> None:
+        """Mirror a message to the team's chat: a Slack incoming webhook, or a Discord webhook URL ending in /slack.
+
+        Chat being down never stops a rotation, and the URL (it grants posting rights) is never logged.
+        """
+        url = os.environ.get("HALFLIFE_NOTIFY_WEBHOOK")
+        if not url:
+            return
+        try:
+            (await self.http.post(url, json={"text": text[:3000]}, timeout=5)).raise_for_status()
+            self.log.emit("notify.sent", chars=len(text))
+        except Exception as e:  # httpx errors carry the URL, so only the exception type is recorded
+            self.log.emit("notify.failed", error=type(e).__name__)
 
     @staticmethod
     def _append(path, line: str):

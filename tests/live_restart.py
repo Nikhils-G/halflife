@@ -48,8 +48,8 @@ def done(path: Path, tool: str) -> list[dict]:
 
 
 def versions() -> dict[str, int]:
-    return {s: httpx.get(f"http://127.0.0.1:{p}/health", timeout=5).json()["versions"].get("orders-db")
-            for s, p in sandbox.SERVICES.items() if "orders-db" in sandbox.SERVICE_USES[s]}
+    return {s: httpx.get(f"{url}/health", timeout=5).json()["versions"].get("orders-db")
+            for s, url in sandbox.SERVICES.items() if "orders-db" in sandbox.SERVICE_USES[s]}
 
 
 def main() -> int:
@@ -80,7 +80,7 @@ def main() -> int:
     final = versions()
     old_password = json.loads((ROOT / ".sandbox" / "secrets" / "orders-db" / "v1.json").read_text())["password"]
     source = next((ROOT / ".sandbox" / "sources" / "chat").glob("chat-733.*")).read_text()
-    healthy = all(httpx.get(f"http://127.0.0.1:{p}/health", timeout=5).json()["ok"] for p in sandbox.SERVICES.values())
+    healthy = all(httpx.get(f"{url}/health", timeout=5).json()["ok"] for url in sandbox.SERVICES.values())
     chains = [verify(t) for t in (trace1, trace2)]
     checks = [
         ("killed mid-rotation: services split across two keys", len(set(split.values())) == 2),

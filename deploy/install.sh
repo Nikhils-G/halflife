@@ -21,10 +21,16 @@ docker compose version >/dev/null || { echo "needs Docker with Compose v2"; exit
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync --frozen --no-dev
 
-echo "==> .env (the model key arrives on stdin; it is never in git)"
+echo "==> .env (secrets arrive on stdin, one per line; none is ever in git)"
 read -r LLM_API_KEY
-( umask 077; printf 'LLM_BASE_URL=https://api.sarvam.ai/v2\nLLM_API_KEY=%s\nLLM_MODEL=deepseekv4.1-flash-1017\n' \
-  "$LLM_API_KEY" > .env )
+read -r NOTIFY_WEBHOOK || true                    # optional: Slack, or Discord .../slack
+# the operator token (API answers, /v1/stop, findings) is made once on this box and kept across deploys
+TOKEN=$(grep -s '^HALFLIFE_API_TOKEN=' .env | cut -d= -f2- || true)
+[ -n "$TOKEN" ] || TOKEN=$(openssl rand -hex 24)
+( umask 077
+  printf 'LLM_BASE_URL=https://api.sarvam.ai/v2\nLLM_API_KEY=%s\nLLM_MODEL=deepseekv4.1-flash-1017\nHALFLIFE_API_TOKEN=%s\n' \
+    "$LLM_API_KEY" "$TOKEN" > .env
+  [ -z "$NOTIFY_WEBHOOK" ] || printf 'HALFLIFE_NOTIFY_WEBHOOK=%s\n' "$NOTIFY_WEBHOOK" >> .env )
 
 echo "==> sandbox with fresh credentials"
 systemctl stop halflife 2>/dev/null || true

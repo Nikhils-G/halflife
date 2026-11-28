@@ -13,24 +13,10 @@ from psycopg import sql
 from .drivers import PG, VK
 from .secret_store import SANDBOX, SecretStore
 
-# credential -> (engine, identity pair)
-CREDENTIALS = {
-    "orders-db": ("postgres", ("orders_a", "orders_b")),
-    "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b")),
-}
-
-# What the company *thinks* it has. The cron job is missing from orders-db on purpose: real
-# inventories drift, and the agent has to find the forgotten consumer from live sessions.
-INVENTORY = {
-    "orders-db": {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]},
-    "orders-cache": {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]},
-    "postgres-superuser": {"tier": "superuser", "owner": "platform-team", "consumers": []},
-}
-
-# Ground truth for the sandbox: service -> host port, and which credentials each one really uses.
-SERVICES = {"storefront": 18081, "worker": 18082, "cron": 18083}
-SERVICE_USES = {"storefront": ["orders-db", "orders-cache"], "worker": ["orders-db", "orders-cache"],
-                "cron": ["orders-db"]}
+# What Halflife manages comes from halflife.toml (the bundled one describes this sandbox company). There the cron
+# job is missing from orders-db's consumers on purpose: inventories drift, and the agent has to find the forgotten
+# consumer from live sessions. SERVICES maps each service to its base URL, SERVICE_USES to what it really uses.
+from .config import CREDENTIALS, FIXED_ADDRS, INVENTORY, SERVICE_USES, SERVICES  # noqa: E402,F401
 
 
 _addr_cache: tuple[float, dict[str, str] | None] = (0.0, None)
@@ -43,6 +29,8 @@ def service_addrs() -> dict[str, str] | None:
     can call itself "worker"). None means it could not be determined; callers must then fail closed.
     """
     global _addr_cache
+    if FIXED_ADDRS and set(FIXED_ADDRS.values()) >= set(SERVICES):  # a real fleet lists its addresses in the config
+        return dict(FIXED_ADDRS)
     if time.monotonic() - _addr_cache[0] < 3:
         return _addr_cache[1]
     fmt = '{{index .Config.Labels "com.docker.compose.service"}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'
@@ -102,7 +90,11 @@ def reset() -> dict:
 
 
 def rotators() -> dict:
-    return json.loads((SANDBOX / "boot" / "rotators.json").read_text())
+    """The rotator logins' passwords: from the sandbox bootstrap, or HALFLIFE_ROTATOR_POSTGRES / _VALKEY."""
+    path = SANDBOX / "boot" / "rotators.json"
+    found = json.loads(path.read_text()) if path.exists() else {}
+    return found | {k: os.environ[v] for k, v in (("postgres", "HALFLIFE_ROTATOR_POSTGRES"),
+                                                  ("valkey", "HALFLIFE_ROTATOR_VALKEY")) if os.environ.get(v)}
 
 
 def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:

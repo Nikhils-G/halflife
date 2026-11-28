@@ -30,6 +30,9 @@ CHECKS = [
 
 def main() -> int:
     rows, started = [], time.monotonic()
+    # checked before the steps run: they rewrite their own results files
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, capture_output=True,
+                           text=True).stdout.strip()
     for what, cmd, pattern, timeout, details in CHECKS:
         print(f"  running: {what} ...", flush=True)
         t = time.monotonic()
@@ -45,7 +48,8 @@ def main() -> int:
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     failed = [r[0] for r in rows if not r[1]]
     lines = ["# Judge report", "",
-             f"`uv run halflife judge` on {time.strftime('%Y-%m-%d %H:%M %Z')}, commit `{commit or '?'}`, no model key, "
+             f"`uv run halflife judge` on {time.strftime('%Y-%m-%d %H:%M %Z')}, commit `{commit or '?'}`"
+             f"{' plus uncommitted changes' if dirty else ''}, no model key, "
              f"{round(time.monotonic() - started)} s.", "",
              "| Check | Result | Headline | Time | Details |", "| --- | --- | --- | --- | --- |"]
     lines += [f"| {w} | {'PASS' if ok else 'FAIL'} | {h} | {s} s | `{d}` |" for w, ok, h, s, d in rows]

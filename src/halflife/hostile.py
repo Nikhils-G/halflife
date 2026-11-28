@@ -107,9 +107,9 @@ async def run(steps: int = 2000, seed: int = 7) -> dict:
     async def unhealthy() -> list[str]:
         bad = []
         async with httpx.AsyncClient(timeout=5) as http:
-            for name, port in sandbox.SERVICES.items():
+            for name, url in sandbox.SERVICES.items():
                 try:
-                    if not (await http.get(f"http://127.0.0.1:{port}/health")).json()["ok"]:
+                    if not (await http.get(f"{url}/health")).json()["ok"]:
                         bad.append(name)
                 except Exception:
                     bad.append(name)

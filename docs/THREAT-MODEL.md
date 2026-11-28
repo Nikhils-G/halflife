@@ -55,6 +55,9 @@ The model sits on the untrusted side of `Engine.call`: everything it asks for is
 | **E** Shell, git, database writes, secret reads, arbitrary files | No such tools; unknown tools blocked; sources read by registered id, never path | `TOOLS`, `Policy.check`, `Engine._source_path` |
 | **E** Abuse of the agent's own access | Postgres `rotator` is not a superuser and cannot read app data; the Valkey rotator has four commands | `sandbox._bootstrap_postgres`, `sandbox._bootstrap_valkey` |
 | **E** Actions after STOP | In-flight tasks cancelled; every later call denied; model-free cleanup | `KillSwitch.stop`, `Policy.check`, `Engine.cleanup` |
+| **S** A forged finding posted to the API | HMAC signature or bearer token; even a valid finding is only text that the scanner re-checks against real key values | `api._authorize`, `Scanner.scan` |
+| **E** Someone answers an escalation or presses STOP over HTTP | Operator token; the public demo refuses both without it | `api._authorize` |
+| **I** The chat webhook URL leaks through logs | Only the exception type of a failed post is recorded, never the URL | `Engine._notify` |
 
 ## Known limits
 
@@ -76,8 +79,11 @@ The model sits on the untrusted side of `Engine.call`: everything it asks for is
 - **Address attribution.** NAT or a connection pooler breaks one address per service; the session check may
   then block wrongly or miss our sessions. A consumer missing from the service registry looks like an
   outsider and would be cut off.
-- **STOP has no authentication.** Anything that reaches `127.0.0.1:8808` can press it, in some browsers even
+- **The dashboard's STOP has no authentication** (`/v1/stop` needs the token). Anything that reaches `127.0.0.1:8808` can press it, in some browsers even
   a web page the operator has open. It fails safe, but the leaked key stays live.
+- **The public demo** (`halflife watch --public`) refuses STOP from visitors, but its LEAK A KEY button has no
+  authentication: anyone can start an incident. The only guard is one incident at a time, and every
+  credential in that sandbox is throwaway. A real deployment has no such button.
 - **Watcher state file.** Apart from the evidence, it is not signed: editing it can make the watcher skip or
   re-handle items, or reset the hourly rate limit. Open rotations never come from it; they are rebuilt from
   the servers.

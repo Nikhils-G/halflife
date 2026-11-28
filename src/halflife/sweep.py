@@ -66,7 +66,7 @@ async def _finish(rt, sid: str, leaked: int) -> list[str]:
 
 async def _services() -> dict[str, dict]:
     async with httpx.AsyncClient(timeout=5) as http:
-        return {s: (await http.get(f"http://127.0.0.1:{p}/health")).json() for s, p in sandbox.SERVICES.items()}
+        return {s: (await http.get(f"{url}/health")).json() for s, url in sandbox.SERVICES.items()}
 
 
 def _runtime(run_id: str):

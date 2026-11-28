@@ -397,3 +397,218 @@ def test_replay_repeats_the_injected_model_failures(tmp_path, monkeypatch):
     kinds = [k for k, _ in log.events]
     assert kinds.count("llm.retry") == 2 and kinds.count("llm.fallback") == 1  # calls 2 and 3 fail, as when recorded
     assert log.events[-1] == ("llm.response", {**log.events[-1][1], "model": "fallback-model"})
+
+
+def test_public_demo_gives_visitors_a_leak_button_and_no_stop():
+    from fastapi.testclient import TestClient
+
+    from halflife.monitor import create_app
+
+    pressed = []
+    public = TestClient(create_app({"rt": None}, leak=lambda: pressed.append(1) or {"injected": "leak-chat"}))
+    assert public.post("/stop").status_code == 403  # visitors can't stop the operator's demo
+    assert public.post("/leak").json() == {"injected": "leak-chat"} and pressed == [1]
+    assert "PUBLIC=true;" in public.get("/").text
+    assert TestClient(create_app({"rt": None})).post("/leak").status_code == 404  # no leak button outside the demo
+
+
+# ---------------------------------------------------------------- HTTP API v1
+def _api(tmp_path, monkeypatch, public=False, rt=None, **env):
+    from fastapi.testclient import TestClient
+
+    from halflife import api, ingest, monitor
+
+    monkeypatch.setattr(api, "SANDBOX", tmp_path)
+    monkeypatch.setattr(ingest, "SANDBOX", tmp_path)
+    for k in ("HALFLIFE_WEBHOOK_SECRET", "HALFLIFE_API_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return TestClient(monitor.create_app({"rt": rt}, leak=(lambda: {}) if public else None))
+
+
+def test_api_takes_a_plain_text_finding_and_refuses_paths(tmp_path, monkeypatch):
+    c = _api(tmp_path, monkeypatch)
+    r = c.post("/v1/findings", json={"source": "ci-build-77", "kind": "ci", "text": "DATABASE_URL=postgres://u:p@db/x"})
+    assert r.status_code == 202 and r.json() == {"accepted": ["ci-build-77"]}
+    assert (tmp_path / "sources" / "ci" / "ci-build-77.txt").read_text().startswith("DATABASE_URL")
+    assert c.post("/v1/findings", json={"source": "../../etc/x", "text": "x"}).status_code == 422
+    assert c.post("/v1/findings", json={"source": "ok", "kind": "../boot", "text": "x"}).status_code == 422
+    assert c.post("/v1/findings", content=b"x" * 1_000_001).status_code == 413
+
+
+def test_api_findings_need_a_valid_signature_once_a_secret_is_set(tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+
+    c = _api(tmp_path, monkeypatch, HALFLIFE_WEBHOOK_SECRET="s3cret")
+    body = json.dumps({"source": "ci-1", "text": "hello"}).encode()
+    assert c.post("/v1/findings", content=body).status_code == 401
+    assert c.post("/v1/findings", content=body, headers={"X-Halflife-Signature": "sha256=" + "0" * 64}).status_code == 401
+    good = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    assert c.post("/v1/findings", content=body, headers={"X-Halflife-Signature": good}).status_code == 202
+
+
+def test_api_public_demo_is_never_open_and_operator_actions_need_the_token(tmp_path, monkeypatch):
+    c = _api(tmp_path, monkeypatch, public=True)
+    assert c.post("/v1/findings", json={"text": "x"}).status_code == 401
+    assert c.post("/v1/stop").status_code == 401
+    assert c.post("/v1/escalations/orders-db/answer", json={"note": "go"}).status_code == 401
+    c = _api(tmp_path, monkeypatch, public=True, HALFLIFE_API_TOKEN="tok")
+    bearer = {"Authorization": "Bearer tok"}
+    assert c.post("/v1/escalations/orders-db/answer", json={"note": "fixed it"}, headers=bearer).status_code == 200
+    answer = json.loads((tmp_path / "oncall" / "answers.jsonl").read_text())
+    assert answer["credential"] == "orders-db" and answer["note"] == "fixed it"
+    assert c.post("/v1/escalations/prod-root/answer", json={"note": "x"}, headers=bearer).status_code == 404
+
+
+def test_api_gitleaks_report_incidents_health_and_metrics(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    rt = NS(log=NS(path=tmp_path / "none.jsonl"), kill=NS(killed=False), engine=NS(policy=NS(active={}, escalated=set())))
+    c = _api(tmp_path, monkeypatch, rt=rt)
+    report = [{"RuleID": "generic-api-key", "File": "app.env", "StartLine": 3, "Commit": "abc1", "Match": "KEY=x"}]
+    r = c.post("/v1/findings", json=report)
+    assert r.status_code == 202 and r.json()["accepted"][0].startswith("gitleaks-")
+    (tmp_path / "tracker").mkdir()
+    (tmp_path / "tracker" / "INC-001.json").write_text(json.dumps({"id": "INC-001", "severity": "breach",
+                                                                     "time_to_revoke_s": 30, "outsiders": {"external-1": {}}}))
+    (tmp_path / "tracker" / "INC-001.md").write_text("# INC-001")
+    inc = c.get("/v1/incidents").json()[0]
+    assert inc["id"] == "INC-001" and inc["severity"] == "breach" and inc["outsiders"] == ["external-1"]
+    assert c.get("/v1/incidents/INC-001").json()["report_markdown"] == "# INC-001"
+    assert c.get("/v1/incidents/INC-1x").status_code == 404
+    assert c.get("/healthz").json() == {"ok": True, "killed": False}
+    text = c.get("/metrics").text
+    assert 'halflife_incidents_total{severity="breach"} 1' in text and "halflife_time_to_revoke_seconds_sum 30" in text
+    assert "/v1/findings" in c.get("/openapi.json").json()["paths"]
+
+
+def test_chat_notifications_are_best_effort_and_never_log_the_webhook_url(monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from halflife.engine import Engine
+
+    sent, events = [], []
+
+    def ok(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    def down(request):
+        raise httpx.ConnectError("https://hooks.example/SECRET-PATH is unreachable")
+
+    log = SimpleNamespace(emit=lambda kind, **data: events.append((kind, data)))
+    monkeypatch.setenv("HALFLIFE_NOTIFY_WEBHOOK", "https://hooks.example/SECRET-PATH")
+
+    async def send(handler):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            await Engine._notify(SimpleNamespace(http=http, log=log), "INC-001 filed")
+
+    for handler in (ok, down):
+        asyncio.run(send(handler))  # a chat outage must not raise into the rotation
+    assert sent == [{"text": "INC-001 filed"}]
+    assert [kind for kind, _ in events] == ["notify.sent", "notify.failed"]
+    assert "SECRET-PATH" not in json.dumps(events)
+
+
+# ---------------------------------------------------------------- halflife.toml
+def test_the_bundled_config_describes_the_sandbox_exactly_as_before():
+    from halflife import sandbox
+    from halflife.drivers import PG, VK
+
+    assert sandbox.CREDENTIALS == {"orders-db": ("postgres", ("orders_a", "orders_b")),
+                                   "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b"))}
+    assert sandbox.INVENTORY["orders-db"] == {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]}
+    assert sandbox.INVENTORY["postgres-superuser"]["tier"] == "superuser"  # never rotated: escalate only
+    assert sandbox.SERVICES == {"storefront": "http://127.0.0.1:18081", "worker": "http://127.0.0.1:18082",
+                                "cron": "http://127.0.0.1:18083"}
+    assert sandbox.SERVICE_USES["cron"] == ["orders-db"]  # the consumer the inventory forgot
+    assert PG == {"host": "127.0.0.1", "port": 15432, "dbname": "shop"} and VK == {"host": "127.0.0.1", "port": 16379}
+
+
+def test_a_fleet_that_lists_its_addresses_needs_no_docker(monkeypatch):
+    from halflife import sandbox
+
+    fleet = {"10.0.0.5": "storefront", "10.0.0.6": "worker", "10.0.0.7": "cron"}
+    monkeypatch.setattr(sandbox, "FIXED_ADDRS", fleet)
+
+    def no_docker(*args, **kwargs):
+        raise AssertionError("asked Docker although the config lists every address")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", no_docker)
+    assert sandbox.service_addrs() == fleet
+
+
+def test_rotator_passwords_can_come_from_the_environment(tmp_path, monkeypatch):
+    from halflife import sandbox
+
+    monkeypatch.setattr(sandbox, "SANDBOX", tmp_path)  # no sandbox bootstrap file here
+    monkeypatch.setenv("HALFLIFE_ROTATOR_POSTGRES", "pg-secret")
+    monkeypatch.delenv("HALFLIFE_ROTATOR_VALKEY", raising=False)
+    assert sandbox.rotators() == {"postgres": "pg-secret"}
+
+
+def test_access_log_covers_only_this_incidents_key(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from halflife import accesslog, sandbox
+    from halflife.accesslog import _ts
+    from halflife.engine import Engine
+    from halflife.scanner import Evidence
+
+    t2 = _ts("2026-11-28T16:30:00.000000000Z")  # v2 leaked after the intruder used v1 (all of PG_LOG is orders_a)
+    evidence = {"ev_1": Evidence("ev_1", "orders-db", 1, "ci-4471", "sig", t2 - 60, t2 - 60),
+                "ev_2": Evidence("ev_2", "orders-db", 2, "chat-733", "sig", t2, t2)}
+    store = NS(read=lambda c, v: {"identity": "orders_a" if v % 2 else "orders_b"}, current_version=lambda c: 2)
+    fake = NS(scanner=NS(evidence=evidence), store=store, external={})
+    fake._client_label = lambda addr, services: Engine._client_label(fake, addr, services)
+    ours = ("2026-11-28T16:31:00.000000000Z [150] u=orders_b h=172.18.0.6 a=storefront LOG:  "
+            "connection authorized: user=orders_b database=shop")
+    asked = []
+    monkeypatch.setattr(accesslog, "read_postgres", lambda since: asked.append(since) or PG_LOG + [ours])
+    monkeypatch.setattr(sandbox, "service_addrs", lambda: {"172.18.0.6": "storefront", "172.18.0.4": "cron"})
+    out = asyncio.run(Engine.t_access_log(fake, "orders-db"))
+    assert out["key"] == "orders-db@v2" and asked == [t2 - 5]
+    assert out["clients"] and all(c["known_service"] for c in out["clients"])  # the v1 intruder is another incident
+
+
+# ---------------------------------------------------------------- GitHub Actions logs
+def test_github_run_logs_become_sources_and_the_scrub_deletes_them(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    import httpx
+
+    from halflife import github
+
+    monkeypatch.setattr(github, "SANDBOX", tmp_path)
+    monkeypatch.setenv("HALFLIFE_GITHUB_REPO", "acme/ci-demo")
+    monkeypatch.setenv("HALFLIFE_GITHUB_TOKEN", "github_pat_test")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("test/1_Integration tests.txt", "Connecting to postgres://orders_a:hunter2@db:5432/shop\n")
+    calls = []
+
+    def fake_github(request):
+        calls.append((request.method, request.url.path, request.headers["authorization"]))
+        if request.url.path.endswith("/actions/runs"):
+            return httpx.Response(200, json={"workflow_runs": [{"id": 7, "name": "nightly", "html_url": "https://x"}]})
+        if request.method == "GET":
+            return httpx.Response(200, content=buf.getvalue())
+        return httpx.Response(204)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_github)) as http:
+            seen = set()
+            first, again = await github.fetch_new(http, seen), await github.fetch_new(http, seen)
+            return first, again, await github.delete_logs(http, 7)
+
+    first, again, deleted = asyncio.run(scenario())
+    assert first == ["gh-7"] and again == [] and deleted  # each run once; GitHub answers 204 to the delete
+    assert "hunter2" in (tmp_path / "sources" / "ci" / "gh-7.log").read_text()  # the scanner decides what it is
+    assert ("DELETE", "/repos/acme/ci-demo/actions/runs/7/logs", "Bearer github_pat_test") in calls
+    monkeypatch.delenv("HALFLIFE_GITHUB_TOKEN")
+    assert github.configured() is None  # off unless both are set

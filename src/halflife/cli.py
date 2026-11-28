@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, sandbox
+from . import chaos, github, sandbox
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -215,9 +215,17 @@ async def ingest(report: Path, mode: str) -> None:
 
 
 PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks"]
+
+
+def _leak_github(store: SecretStore) -> str:
+    """A real CI log: the demo repo's workflow prints the current orders-db URL, password included."""
+    cur = store.read("orders-db")
+    return github.leak(f"postgres://{cur['identity']}:{cur['password']}@db.internal:5432/shop")
+
+
 CHAOS = {"leak-ci": chaos.leak_ci, "leak-intruder": chaos.leak_with_intruder, "leak-ticket": chaos.leak_ticket,
          "leak-chat": chaos.leak_chat,
-         "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report}
+         "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report, "leak-github": _leak_github}
 
 
 async def inject(kind: str) -> None:
@@ -233,10 +241,8 @@ async def inject(kind: str) -> None:
 
 def resolve(credential: str, note: str) -> None:
     """On-call answers an escalation; the watcher resumes the open rotation."""
-    path = SANDBOX / "oncall" / "answers.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
-        f.write(json.dumps({"ts": time.time(), "credential": credential, "note": note}) + "\n")
+    from .api import record_answer
+    record_answer(credential, note)
     print(f"answer recorded for {credential}; a running `halflife watch` resumes it within a few seconds")
 
 
@@ -265,7 +271,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     def leak() -> dict:
         if busy["handling"] or time.time() - busy["at"] < 60:  # 60 s: an injected item not picked up yet
             return {"busy": "the agent is still on the last incident; try again when it finishes"}
-        kind = random.choice(PUBLIC_INCIDENTS)
+        kind = random.choice(PUBLIC_INCIDENTS + (["leak-github"] if github.configured() else []))
         CHAOS[kind](rt.store)
         busy["at"] = time.time()
         return {"injected": kind}
@@ -286,6 +292,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         answered = saved["answered"]
         rt.engine.policy.rotation_times = saved["rotation_times"]
         rt.engine.policy.escalated = set(saved["escalated"])
+        gh_seen = set(saved.get("github_runs", []))
         restored = 0
         for d in saved["evidence"]:  # evidence read back from disk is trusted only if its signature checks
             ev = Evidence(**d)
@@ -298,6 +305,12 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         rt.log.emit("watch.restored", sources_seen=len(seen), queued=len(waiting), evidence=restored)
     else:
         seen = stamp(sources.glob("*/*")) | stamp(inbox.glob("*.json"))  # first start: what is there is history
+        gh_seen = set()
+        if github.configured():  # runs that finished before the first start are history too
+            try:
+                gh_seen = {run["id"] for run in await github.finished_runs(rt.engine.http)}
+            except Exception as e:  # GitHub being down never stops the watcher
+                rt.log.emit("watch.github_error", error=type(e).__name__)
         answered = len(answers.read_text().splitlines()) if answers.exists() else 0
 
     def save() -> None:
@@ -305,7 +318,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         tmp = state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
                                    "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
-                                   "escalated": sorted(rt.engine.policy.escalated),
+                                   "escalated": sorted(rt.engine.policy.escalated), "github_runs": sorted(gh_seen),
                                    "evidence": [asdict(e) for e in rt.scanner.evidence.values()]}))
         os.replace(tmp, state_path)
     print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{port}\n"
@@ -347,7 +360,14 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
                    + "Resume it: move any service still on the old key, then revoke it.")
             rt.log.emit("trigger", source_id=sid, message=msg)
             await handle(msg, sid, kind)
+        gh_polled = 0.0
         while not rt.kill.killed:
+            if github.configured() and time.monotonic() - gh_polled >= 15:  # each new run's log lands in sources/ci
+                gh_polled = time.monotonic()
+                try:
+                    await github.fetch_new(rt.engine.http, gh_seen)
+                except Exception as e:  # GitHub being down is logged, never fatal
+                    rt.log.emit("watch.github_error", error=type(e).__name__)
             for report in sorted(inbox.glob("*.json")):
                 if seen.get(report) != report.stat().st_mtime:
                     seen[report] = report.stat().st_mtime

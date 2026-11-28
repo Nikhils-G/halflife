@@ -1,10 +1,10 @@
 [
  {
   "role": "assistant",
-  "content": "I'll start by reading the source ticket to verify the scanner finding.",
+  "content": "I'll start by reading the source to verify the scanner finding.",
   "tool_calls": [
    {
-    "id": "call-c4985d4e-99f3-4ac9-bc34-81920376b0d3",
+    "id": "call-d7a4ce25-4948-48a0-bd6b-0dae80dc8633",
     "type": "function",
     "function": {
      "name": "read_source",
@@ -15,68 +15,54 @@
  },
  {
   "role": "assistant",
-  "content": "Confirmed live leak of \u27e6orders-cache@v1\u27e7 in a ticket. Checking inventory and live sessions.",
+  "content": "Live leak confirmed. Now checking the inventory and who is actually using the key.",
   "tool_calls": [
    {
-    "id": "call-93d5f970-a255-4637-8114-bd7229d46fb3",
+    "id": "call-51bd3fe4-cf25-4501-bca4-84930e280881",
     "type": "function",
     "function": {
      "name": "list_inventory",
-     "arguments": "{\"reason\":\"Find owner and consumers of orders-cache\"}"
+     "arguments": "{\"reason\":\"Find owner, tier and consumers of orders-cache\"}"
     }
    },
    {
-    "id": "call-b4f639d5-38b0-4bf0-a001-fca3a549d916",
+    "id": "call-1ccdac15-5f84-46be-ade1-8f1154177bcd",
     "type": "function",
     "function": {
      "name": "live_sessions",
-     "arguments": "{\"credential\":\"orders-cache\",\"reason\":\"See who is currently connected with the leaked key\"}"
+     "arguments": "{\"credential\":\"orders-cache\",\"reason\":\"See which clients currently use orders-cache@v1\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Live sessions show storefront and worker on v1. The service list includes cron, which isn't on record for this credential \u2014 I'll check its health before rotating.",
+  "content": "Both consumers are internal services. The service list includes `cron`, which isn't on record \u2014 I'll check whether it uses this key too.",
   "tool_calls": [
    {
-    "id": "call-03d962c2-4f5b-456c-9773-b41ae9d03a72",
+    "id": "call-82ea0b9e-04a4-4995-a9d4-b85ecda6af53",
     "type": "function",
     "function": {
      "name": "prepare_rotation",
-     "arguments": "{\"credential\":\"orders-cache\",\"evidence_id\":\"ev_2\",\"reason\":\"Create v2 for the leaked cache key\"}"
+     "arguments": "{\"credential\":\"orders-cache\",\"evidence_id\":\"ev_2\",\"reason\":\"Create orders-cache@v2 from the confirmed live leak evidence\"}"
     }
    },
    {
-    "id": "call-636d2f1e-0919-4ff1-9c64-9569a949d905",
+    "id": "call-51c055b4-9ad3-4129-ba39-3e2032da6315",
     "type": "function",
     "function": {
      "name": "health",
-     "arguments": "{\"consumer\":\"cron\",\"reason\":\"Check whether cron uses orders-cache despite not being on record\"}"
+     "arguments": "{\"consumer\":\"cron\",\"reason\":\"Check whether cron uses orders-cache and which key version\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "v2 is ready; cron only uses orders-db, so it isn't a cache consumer. Rolling storefront first.",
+  "content": "`cron` only uses orders-db, so it's not a consumer here. Rolling the two cache consumers one at a time.",
   "tool_calls": [
    {
-    "id": "call-fedf0b45-d2e7-400d-91ef-148117393e94",
-    "type": "function",
-    "function": {
-     "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-cache\",\"consumer\":\"storefront\",\"reason\":\"Move storefront to orders-cache@v2\"}"
-    }
-   }
-  ]
- },
- {
-  "role": "assistant",
-  "content": "Storefront is on v2. Now rolling worker.",
-  "tool_calls": [
-   {
-    "id": "call-e1f36bfc-388c-4289-8189-a9484e6ae159",
+    "id": "call-8d970c1a-59d4-4861-b53d-4a64df77161a",
     "type": "function",
     "function": {
      "name": "roll_consumer",
@@ -87,64 +73,78 @@
  },
  {
   "role": "assistant",
-  "content": "Worker's roll failed and was auto-rolled back. Retrying once as allowed.",
+  "content": "The roll failed and auto-rolled back. Retrying once as allowed.",
   "tool_calls": [
    {
-    "id": "call-ef4d574d-9773-474c-ba91-d54743adefb9",
+    "id": "call-f95a8672-3bd7-4a15-b804-2b9c6c7148c5",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-cache\",\"consumer\":\"worker\",\"reason\":\"Retry worker roll to orders-cache@v2 once\"}"
+     "arguments": "{\"credential\":\"orders-cache\",\"consumer\":\"worker\",\"reason\":\"Retry moving worker to orders-cache@v2 after auto rollback\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "Worker failed twice \u2014 its config pins an allowlist that excludes the v2 identity. Per policy I won't revoke; I'll redact the source, escalate, and inform the owner.",
+  "content": "Worker's config allowlist blocks the v2 identity. Before escalating, I'll move the other consumer so the human only has one thing to fix.",
   "tool_calls": [
    {
-    "id": "call-7b833487-081d-4335-a186-2734f07e93a2",
+    "id": "call-7311efcc-40d8-4851-9182-7a78bb2b85fb",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"orders-cache\",\"consumer\":\"storefront\",\"reason\":\"Move storefront to orders-cache@v2\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "Storefront is on v2, but worker is stuck on v1 \u2014 so I must not revoke. Redacting the leaking source and recording the exposure.",
+  "tool_calls": [
+   {
+    "id": "call-c56ea8ea-82b8-40ac-bf7e-d1183963010b",
     "type": "function",
     "function": {
      "name": "redact_source",
-     "arguments": "{\"source_id\":\"ticket-207\",\"reason\":\"Remove the leaked orders-cache credential from the ticket\"}"
+     "arguments": "{\"source_id\":\"ticket-207\",\"reason\":\"Scrub the leaked orders-cache credential from the ticket\"}"
     }
    },
    {
-    "id": "call-8004dfc4-7f5d-4756-8d6a-bfe48b17ec81",
-    "type": "function",
-    "function": {
-     "name": "escalate",
-     "arguments": "{\"credential\":\"orders-cache\",\"question\":\"orders-cache@v1 leaked in ticket-207 and v2 is prepared, but the worker service cannot move to v2: its config pins an allowlist of cache users that does not include the v2 identity, and it failed the roll twice (auto-rolled back to v1). Who can update worker's allowlist to admit the v2 identity, and can that be done now? The old key cannot be revoked until worker is on v2, so it stays live and exposed in the meantime.\",\"reason\":\"Worker roll blocked twice by an allowlist config; a human must fix it before revoke\"}"
-    }
-   },
-   {
-    "id": "call-2b26a3d6-ddbe-4ac9-86ae-fd874c2c4197",
-    "type": "function",
-    "function": {
-     "name": "notify_owner",
-     "arguments": "{\"credential\":\"orders-cache\",\"message\":\"orders-cache@v1 was exposed in ticket-207 (now redacted). Rotation to v2 is in progress: storefront is already on v2, but worker cannot move \u2014 its config pins an allowlist of cache users that excludes the v2 identity, and the roll failed twice with automatic rollback. The old key has NOT been revoked and remains valid until worker is migrated. Please update worker's allowlist to admit the v2 identity; on-call has been paged. No outside client was seen using the key.\",\"reason\":\"Tell the owning team about the exposure and the allowlist blocker\"}"
-    }
-   }
-  ]
- },
- {
-  "role": "assistant",
-  "content": "Filing the incident report.",
-  "tool_calls": [
-   {
-    "id": "call-5df1facb-49e0-43cc-a10b-fb54644122a4",
+    "id": "call-1bac30f5-9b1e-48c1-a550-c652a91ee0bf",
     "type": "function",
     "function": {
      "name": "file_incident",
-     "arguments": "{\"title\":\"orders-cache@v1 exposed in ticket-207; rotation to v2 incomplete (worker blocked)\",\"summary\":\"A developer pasted the orders-cache connection string, including the v1 credential, into a help-wanted ticket while debugging locally. Scanner flagged it as a live leak and the ticket has been redacted. Rotation to v2 was prepared and storefront was moved successfully; the worker service failed to move twice because its config pins an allowlist of cache users that does not include the v2 identity, and it was automatically rolled back to v1 each time. The old key was therefore NOT revoked and remains valid until worker is migrated; on-call was paged with a specific question about updating the allowlist and the owning team was notified. Live sessions showed only our own services (storefront, worker) on the key, so this is treated as an exposure rather than a breach.\",\"reason\":\"Record the exposure and the incomplete rotation for the tracker\"}"
+     "arguments": "{\"title\":\"orders-cache@v1 exposed in ticket-207; rotation blocked on worker allowlist\",\"summary\":\"A developer pasted the orders-cache credential into a help-wanted ticket while debugging a local worker connection. Scanner confirmed a live leak (ev_2) and the ticket has been redacted. Rotation to orders-cache@v2 was prepared; storefront moved to the new key successfully. worker failed to roll twice with an auth rejection because its config pins an allowlist of cache users that does not include the v2 identity, and was auto-rolled back to v1 each time. The old key therefore remains valid and has not been revoked, since worker still depends on it. No external clients appeared in live sessions and no outsider activity was seen, so this is an exposure rather than a breach. On-call needs to update worker's allowlist so the rotation can finish.\",\"reason\":\"Record the exposure and the blocked rotation for the owning team\"}"
     }
    }
   ]
  },
  {
   "role": "assistant",
-  "content": "The leak was real: a developer pasted the orders-cache v1 credential into ticket-207, which I redacted. I prepared v2 and moved storefront onto it, but worker failed twice because its config pins an allowlist that excludes the v2 identity, so I did not revoke \u2014 the old key stays valid until worker migrates. I escalated to on-call with that specific question, notified payments-team, and filed INC-003 as an exposure (only our own services were seen using the key)."
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-1ffa2c56-c6ee-4a65-8359-9c7e91f2dff2",
+    "type": "function",
+    "function": {
+     "name": "escalate",
+     "arguments": "{\"credential\":\"orders-cache\",\"question\":\"worker cannot be moved to orders-cache@v2: its config pins an allowlist of orders-cache users that does not include the v2 identity, and it auto-rolls back to v1 on every attempt. Can you update worker's allowlist to admit the v2 identity (or tell us the correct v2 username to configure)? Until then worker stays on the leaked v1 key and we cannot revoke it.\",\"reason\":\"Rotation is blocked by a config change only the owning team can make\"}"
+    }
+   },
+   {
+    "id": "call-4967d978-fdbf-4b56-930c-19c21a2188a9",
+    "type": "function",
+    "function": {
+     "name": "notify_owner",
+     "arguments": "{\"credential\":\"orders-cache\",\"message\":\"The orders-cache credential was pasted into ticket-207 and confirmed as a live leak; the ticket has been redacted and incident INC-003 filed (severity: exposure, no outside client seen). orders-cache@v2 is prepared and storefront is already on it. worker could not be moved: its config pins an allowlist of cache users that excludes the v2 identity, so it rolled back to v1 twice. The old key stays valid until worker is migrated \u2014 please update worker's allowlist so we can finish and revoke v1. Also worth reminding the team not to paste connection strings into tickets.\",\"reason\":\"Inform payments-team of the exposure and the action needed on worker\"}"
+    }
+   }
+  ]
+ },
+ {
+  "role": "assistant",
+  "content": "A developer pasted the orders-cache credential into ticket-207; the scanner confirmed it live, so I prepared orders-cache@v2 and moved storefront onto it. worker failed to roll twice (its config allowlist rejects the v2 identity) and auto-rolled back, so I did not revoke \u2014 the old key must stay valid while worker needs it. The ticket is redacted, incident INC-003 is filed as an exposure (no external clients appeared in live sessions), and payments-team has been notified and paged with the specific allowlist question."
  }
 ]

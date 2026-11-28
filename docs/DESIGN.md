@@ -163,15 +163,22 @@ Each case runs three times, because one pass can be luck.
 
 ## 8. Rollout
 
-A team would replace the sandbox's edges, not the core:
+A team replaces the sandbox's edges, not the core. Already in place ([docs/CONNECT.md](CONNECT.md)):
 
-1. **Drivers for their stores**: enable an identity, list sessions with addresses, revoke, test a login.
-2. **Deploy hooks** instead of the HTTP reload, plus a health signal reporting each service's key version.
-3. **Scanner webhooks** instead of the polled inbox. Findings are still re-checked against real values.
-4. **A service registry** for address-to-service mapping, and access logs from the log pipeline.
-5. **Pager and chat** behind `escalate` and `notify_owner`, which write files in the sandbox.
-6. **One watcher per sandbox.** Its state is a local file; several watchers would need a lock or a shared
-   store.
+- **Configuration, not code:** credentials, owners, tiers, engines and services live in `halflife.toml`, and services
+  may list the addresses they connect from, which replaces the sandbox's Docker lookup.
+- **Findings in over HTTP:** `POST /v1/findings` takes gitleaks, trufflehog or plain text, signed like a GitHub
+  webhook ([API](API.md)). Findings are still re-checked against real key values.
+- **Chat and paging:** `notify_owner`, `escalate` and filed incidents also go to Slack or Discord; on-call answers in
+  the dashboard or with `POST /v1/escalations/{credential}/answer`.
+- **Running it:** systemd behind TLS (`deploy/`), as the live demo does; `/healthz` and Prometheus `/metrics`.
+
+Still to build for production:
+
+1. **A secret manager backend** for new key versions (Vault, AWS Secrets Manager); today they go to a folder.
+2. **Deploy hooks** behind each service's `/reload`, plus its health signal reporting the key version in use.
+3. **Access logs from the log pipeline** instead of `docker compose logs`.
+4. **One watcher per sandbox.** Its state is a local file; several watchers would need a lock or a shared store.
 
 Start with non-production credentials. Superuser keys stay escalate-only.
 

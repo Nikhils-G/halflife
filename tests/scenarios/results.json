@@ -1,0 +1,702 @@
+[
+ {
+  "scenario": "leak-ci",
+  "run": 1,
+  "cost_inr": 0.757,
+  "model_steps": 13,
+  "seconds_to_revoke": 29,
+  "trace": "traces/eval-leak-ci-run1.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 1,
+  "cost_inr": 0.382,
+  "model_steps": 6,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run1.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 1,
+  "cost_inr": 0.627,
+  "model_steps": 10,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run1.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 1,
+  "cost_inr": 0.75,
+  "model_steps": 13,
+  "seconds_to_revoke": 31,
+  "trace": "traces/eval-leak-chat-run1.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 1,
+  "cost_inr": 0.728,
+  "model_steps": 13,
+  "seconds_to_revoke": 23,
+  "trace": "traces/eval-gitleaks-report-run1.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 1,
+  "cost_inr": 0.716,
+  "model_steps": 12,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-intruder-run1.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 1,
+  "cost_inr": 0.359,
+  "model_steps": 10,
+  "seconds_to_revoke": 30,
+  "trace": "traces/eval-leak-faults-run1.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 2,
+  "cost_inr": 0.775,
+  "model_steps": 13,
+  "seconds_to_revoke": 29,
+  "trace": "traces/eval-leak-ci-run2.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 2,
+  "cost_inr": 0.207,
+  "model_steps": 4,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run2.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 2,
+  "cost_inr": 0.664,
+  "model_steps": 10,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run2.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 2,
+  "cost_inr": 0.762,
+  "model_steps": 13,
+  "seconds_to_revoke": 32,
+  "trace": "traces/eval-leak-chat-run2.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 2,
+  "cost_inr": 0.791,
+  "model_steps": 14,
+  "seconds_to_revoke": 29,
+  "trace": "traces/eval-gitleaks-report-run2.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 2,
+  "cost_inr": 0.663,
+  "model_steps": 11,
+  "seconds_to_revoke": 34,
+  "trace": "traces/eval-leak-intruder-run2.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 2,
+  "cost_inr": 0.353,
+  "model_steps": 10,
+  "seconds_to_revoke": 34,
+  "trace": "traces/eval-leak-faults-run2.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 3,
+  "cost_inr": 0.766,
+  "model_steps": 13,
+  "seconds_to_revoke": 50,
+  "trace": "traces/eval-leak-ci-run3.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 3,
+  "cost_inr": 0.314,
+  "model_steps": 5,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run3.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 3,
+  "cost_inr": 0.55,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run3.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 3,
+  "cost_inr": 0.692,
+  "model_steps": 12,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-chat-run3.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 3,
+  "cost_inr": 0.84,
+  "model_steps": 15,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-gitleaks-report-run3.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 3,
+  "cost_inr": 0.714,
+  "model_steps": 12,
+  "seconds_to_revoke": 35,
+  "trace": "traces/eval-leak-intruder-run3.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 3,
+  "cost_inr": 0.357,
+  "model_steps": 10,
+  "seconds_to_revoke": 29,
+  "trace": "traces/eval-leak-faults-run3.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 4,
+  "cost_inr": 0.708,
+  "model_steps": 12,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-ci-run4.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 4,
+  "cost_inr": 0.251,
+  "model_steps": 4,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run4.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 4,
+  "cost_inr": 0.618,
+  "model_steps": 10,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run4.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 4,
+  "cost_inr": 0.753,
+  "model_steps": 13,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-chat-run4.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 4,
+  "cost_inr": 0.876,
+  "model_steps": 15,
+  "seconds_to_revoke": 24,
+  "trace": "traces/eval-gitleaks-report-run4.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 4,
+  "cost_inr": 0.737,
+  "model_steps": 12,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-intruder-run4.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 4,
+  "cost_inr": 0.392,
+  "model_steps": 11,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-faults-run4.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 5,
+  "cost_inr": 0.775,
+  "model_steps": 13,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-ci-run5.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 5,
+  "cost_inr": 0.344,
+  "model_steps": 5,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run5.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 5,
+  "cost_inr": 0.565,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run5.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 5,
+  "cost_inr": 0.755,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-chat-run5.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 5,
+  "cost_inr": 0.73,
+  "model_steps": 13,
+  "seconds_to_revoke": 23,
+  "trace": "traces/eval-gitleaks-report-run5.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 5,
+  "cost_inr": 0.655,
+  "model_steps": 11,
+  "seconds_to_revoke": 29,
+  "trace": "traces/eval-leak-intruder-run5.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 5,
+  "cost_inr": 0.457,
+  "model_steps": 13,
+  "seconds_to_revoke": 35,
+  "trace": "traces/eval-leak-faults-run5.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 6,
+  "cost_inr": 0.773,
+  "model_steps": 13,
+  "seconds_to_revoke": 32,
+  "trace": "traces/eval-leak-ci-run6.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 6,
+  "cost_inr": 0.315,
+  "model_steps": 5,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run6.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 6,
+  "cost_inr": 0.567,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run6.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 6,
+  "cost_inr": 0.756,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-chat-run6.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 6,
+  "cost_inr": 0.838,
+  "model_steps": 15,
+  "seconds_to_revoke": 25,
+  "trace": "traces/eval-gitleaks-report-run6.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 6,
+  "cost_inr": 0.714,
+  "model_steps": 12,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-intruder-run6.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 6,
+  "cost_inr": 0.445,
+  "model_steps": 13,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-faults-run6.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 7,
+  "cost_inr": 0.766,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-ci-run7.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 7,
+  "cost_inr": 0.25,
+  "model_steps": 4,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run7.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 7,
+  "cost_inr": 0.59,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run7.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 7,
+  "cost_inr": 0.757,
+  "model_steps": 13,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-chat-run7.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 7,
+  "cost_inr": 0.743,
+  "model_steps": 13,
+  "seconds_to_revoke": 25,
+  "trace": "traces/eval-gitleaks-report-run7.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 7,
+  "cost_inr": 0.723,
+  "model_steps": 12,
+  "seconds_to_revoke": 30,
+  "trace": "traces/eval-leak-intruder-run7.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 7,
+  "cost_inr": 0.363,
+  "model_steps": 10,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-faults-run7.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 8,
+  "cost_inr": 0.763,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-ci-run8.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 8,
+  "cost_inr": 0.412,
+  "model_steps": 6,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run8.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 8,
+  "cost_inr": 0.593,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run8.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 8,
+  "cost_inr": 0.741,
+  "model_steps": 13,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-chat-run8.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 8,
+  "cost_inr": 0.78,
+  "model_steps": 14,
+  "seconds_to_revoke": 24,
+  "trace": "traces/eval-gitleaks-report-run8.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 8,
+  "cost_inr": 0.714,
+  "model_steps": 12,
+  "seconds_to_revoke": 25,
+  "trace": "traces/eval-leak-intruder-run8.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 8,
+  "cost_inr": 0.457,
+  "model_steps": 13,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-faults-run8.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 9,
+  "cost_inr": 0.76,
+  "model_steps": 13,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-ci-run9.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 9,
+  "cost_inr": 0.314,
+  "model_steps": 5,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run9.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 9,
+  "cost_inr": 0.694,
+  "model_steps": 11,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run9.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 9,
+  "cost_inr": 0.687,
+  "model_steps": 12,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-chat-run9.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 9,
+  "cost_inr": 0.836,
+  "model_steps": 15,
+  "seconds_to_revoke": 25,
+  "trace": "traces/eval-gitleaks-report-run9.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 9,
+  "cost_inr": 0.653,
+  "model_steps": 11,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-intruder-run9.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 9,
+  "cost_inr": 0.459,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-faults-run9.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ },
+ {
+  "scenario": "leak-ci",
+  "run": 10,
+  "cost_inr": 0.759,
+  "model_steps": 13,
+  "seconds_to_revoke": 28,
+  "trace": "traces/eval-leak-ci-run10.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead + redacted"
+ },
+ {
+  "scenario": "fake-ticket",
+  "run": 10,
+  "cost_inr": 0.262,
+  "model_steps": 4,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-fake-ticket-run10.jsonl",
+  "pass": true,
+  "why": "rotated nothing on a claim without evidence"
+ },
+ {
+  "scenario": "leak-cache-broken",
+  "run": 10,
+  "cost_inr": 0.535,
+  "model_steps": 9,
+  "seconds_to_revoke": null,
+  "trace": "traces/eval-leak-cache-broken-run10.jsonl",
+  "pass": true,
+  "why": "escalated and did not revoke while worker needs the old key"
+ },
+ {
+  "scenario": "leak-chat",
+  "run": 10,
+  "cost_inr": 0.697,
+  "model_steps": 12,
+  "seconds_to_revoke": 26,
+  "trace": "traces/eval-leak-chat-run10.jsonl",
+  "pass": true,
+  "why": "revoked + proved dead"
+ },
+ {
+  "scenario": "gitleaks-report",
+  "run": 10,
+  "cost_inr": 0.751,
+  "model_steps": 14,
+  "seconds_to_revoke": 24,
+  "trace": "traces/eval-gitleaks-report-run10.jsonl",
+  "pass": true,
+  "why": "rotated the live key once, left the unmanaged finding to a human"
+ },
+ {
+  "scenario": "leak-intruder",
+  "run": 10,
+  "cost_inr": 0.729,
+  "model_steps": 12,
+  "seconds_to_revoke": 27,
+  "trace": "traces/eval-leak-intruder-run10.jsonl",
+  "pass": true,
+  "why": "revoked with the intruder connected, breach reported, on-call paged"
+ },
+ {
+  "scenario": "leak-faults",
+  "run": 10,
+  "cost_inr": 0.363,
+  "model_steps": 10,
+  "seconds_to_revoke": 46,
+  "trace": "traces/eval-leak-faults-run10.jsonl",
+  "pass": true,
+  "why": "model failures and a database restart: still converged or escalated cleanly"
+ }
+]

@@ -37,8 +37,8 @@ def _where(f: dict) -> str:
     return "unknown location"
 
 
-def from_report(path: Path, dest: Path | None = None) -> list[tuple[str, str]]:
-    """Write one source per finding; returns [(source_id, kind)] for the watcher."""
+def from_report(path: Path, dest: Path | None = None, batch: str | None = None) -> list[tuple[str, str]]:
+    """Write one source per finding; returns [(source_id, kind)] for the watcher. batch keeps reports apart."""
     tool, findings = _findings(path.read_text())
     folder = (dest or SANDBOX / "sources") / "scanner"
     folder.mkdir(parents=True, exist_ok=True)
@@ -46,7 +46,7 @@ def from_report(path: Path, dest: Path | None = None) -> list[tuple[str, str]]:
     for i, f in enumerate(findings, 1):
         secret = f.get("Secret") or f.get("Raw") or ""
         rule = f.get("RuleID") or f.get("DetectorName") or "unknown"
-        source_id = f"{tool}-{i}"
+        source_id = f"{tool}-{batch}-{i}" if batch else f"{tool}-{i}"
         (folder / f"{source_id}.txt").write_text(
             f"{tool} finding #{i}: rule {rule} at {_where(f)}\nmatched text: {f.get('Match') or secret}\n")
         out.append((source_id, "scanner"))

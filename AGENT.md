@@ -75,6 +75,8 @@ The agent's database role (`rotator`) can only manage the two orders identities 
   when the evidence is on disk, and refuses to start a second rotation on top of it
   (`order.rotation_in_progress_found`). Tested by `kill -9` mid-rotation ([tests/restart](tests/restart/RESULTS.md))
   and by pressing STOP after every event of a rotation ([tests/sweep](tests/sweep/RESULTS.md)).
+- **HTTP API.** `POST /v1/findings` (signed like a GitHub webhook) feeds the same pipeline as the watched folders;
+  other tools read incidents, key status and escalations, answer an escalation or press STOP ([docs/API.md](docs/API.md)).
 - **`halflife ingest`.** Turns gitleaks or trufflehog JSON findings into sources; the scanner re-verifies
   each against real key values before anything can be rotated.
 
@@ -102,6 +104,7 @@ Replay mode needs no key at all.
 | `src/halflife/consumer.py`, `sandbox.py`, `chaos.py` | The sandbox company, its bootstrap, and the incidents we inject |
 | `src/halflife/incidents.py`, `accesslog.py` | Incident facts projected from the audit log; who used a leaked database key, from the server log |
 | `src/halflife/evals.py` | Scenario evals and the Trap Pack harness |
+| `src/halflife/api.py`, `config.py` | The HTTP API v1 (findings in; incidents, keys, escalations, STOP, metrics out); `halflife.toml` loading |
 | `src/halflife/hostile.py`, `sweep.py`, `judge.py` | The model replaced by an adversary; STOP after every event of a rotation; one command that runs every no-key check |
 | `src/halflife/ingest.py` | gitleaks / trufflehog report parsing |
 | `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `judge`, `hostile`, `sweep`, `replay`, `stop` |

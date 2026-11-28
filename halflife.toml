@@ -1,0 +1,48 @@
+# What Halflife manages, and how to reach it.
+# This file describes the bundled sandbox company: Postgres, Valkey and three services in Docker.
+# To connect your own systems, edit it the same way. docs/CONNECT.md walks through it.
+
+[engines.postgres]
+host = "127.0.0.1"
+port = 15432
+database = "shop"
+
+[engines.valkey]
+host = "127.0.0.1"
+port = 16379
+
+# A managed credential is a pair of logins that take turns: one live, one idle. A rotation enables the idle
+# login, moves every service to it, revokes the old one and proves it dead.
+[credentials.orders-db]
+engine = "postgres"
+identities = ["orders_a", "orders_b"]
+tier = "app"
+owner = "payments-team"
+consumers_on_record = ["storefront", "worker"]  # what the inventory says; cron is missing on purpose (inventories drift)
+
+[credentials.orders-cache]
+engine = "valkey"
+identities = ["orders_cache_a", "orders_cache_b"]
+tier = "app"
+owner = "payments-team"
+consumers_on_record = ["storefront", "worker"]
+
+# Never rotated by Halflife: anything of this tier is escalated to a human.
+[credentials.postgres-superuser]
+tier = "superuser"
+owner = "platform-team"
+
+# Each service answers GET /health with the key version it is using, and POST /reload {credential, version}.
+# Optional `addresses`: the IPs it connects from, so its sessions count as ours. Without them, the sandbox reads
+# container addresses from Docker; if neither is available, revoke fails closed.
+[services.storefront]
+url = "http://127.0.0.1:18081"
+uses = ["orders-db", "orders-cache"]
+
+[services.worker]
+url = "http://127.0.0.1:18082"
+uses = ["orders-db", "orders-cache"]
+
+[services.cron]
+url = "http://127.0.0.1:18083"
+uses = ["orders-db"]

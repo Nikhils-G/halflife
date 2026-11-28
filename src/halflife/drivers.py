@@ -9,8 +9,11 @@ import psycopg
 import redis.asyncio as aioredis
 from psycopg import sql
 
-PG = dict(host="127.0.0.1", port=15432, dbname="shop")
-VK = dict(host="127.0.0.1", port=16379)
+from .config import ENGINES  # noqa: E402
+
+_pg, _vk = ENGINES.get("postgres", {}), ENGINES.get("valkey", {})
+PG = dict(host=_pg.get("host", "127.0.0.1"), port=_pg.get("port", 15432), dbname=_pg.get("database", "shop"))
+VK = dict(host=_vk.get("host", "127.0.0.1"), port=_vk.get("port", 16379))
 
 
 def new_password() -> str:

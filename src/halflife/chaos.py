@@ -103,17 +103,15 @@ def repost_dead(store: SecretStore, credential: str, version: int) -> str:
 
 async def break_consumer(consumer: str, credential: str, version: int) -> dict:
     """Make one service fail health on a given key version (it is misconfigured for it)."""
-    port = sandbox.SERVICES[consumer]
     async with httpx.AsyncClient(timeout=10) as http:
-        r = await http.post(f"http://127.0.0.1:{port}/chaos", json={"credential": credential, "version": version})
+        r = await http.post(f"{sandbox.SERVICES[consumer]}/chaos", json={"credential": credential, "version": version})
         return r.json()
 
 
 async def fix_consumer(consumer: str) -> dict:
     """What on-call does after an escalation: fix the service's configuration."""
-    port = sandbox.SERVICES[consumer]
     async with httpx.AsyncClient(timeout=10) as http:
-        return (await http.post(f"http://127.0.0.1:{port}/chaos/clear")).json()
+        return (await http.post(f"{sandbox.SERVICES[consumer]}/chaos/clear")).json()
 
 
 LEAKED_URL = re.compile(r"postgres(?:ql)?://([^:/\s]+):([^@\s]+)@")
