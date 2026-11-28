@@ -323,12 +323,15 @@ async def watch(mode: str, interval: float) -> None:
 
     try:
         for r in recovered:
+            if r["credential"] in rt.engine.policy.escalated:
+                continue  # frozen until on-call answers; `halflife resolve` resumes it
             path = next(sources.glob(f"*/{r['source_id']}.*"), None) if r["source_id"] else None
             sid, kind = (path.stem, path.parent.name) if path else (None, None)
-            msg = (f"Halflife restarted and found the rotation of {r['credential']} still open: "
-                   f"{', '.join(r['on_old'])} still on {r['old_key']}, the rest on {r['new_key']}. Both keys are valid. "
+            where = (f"{', '.join(r['on_old'])} still on {r['old_key']}, the rest on {r['new_key']}" if r["on_old"]
+                     else f"every service is on {r['new_key']}, but {r['old_key']} was never revoked")
+            msg = (f"Halflife restarted and found the rotation of {r['credential']} still open: {where}. "
                    + (f"The leak came from source {sid}. " if sid else "")
-                   + "Resume it: move the services still on the old key, then revoke it.")
+                   + "Resume it: move any service still on the old key, then revoke it.")
             rt.log.emit("trigger", source_id=sid, message=msg)
             await handle(msg, sid, kind)
         while not rt.kill.killed:
@@ -386,7 +389,7 @@ async def _drain(q: asyncio.Queue):
 
 
 def replay(run_id: str) -> None:
-    path = RUNS / f"{run_id}.jsonl"
+    path = Path(run_id) if run_id.endswith(".jsonl") else RUNS / f"{run_id}.jsonl"  # a run id or a trace file
     ok, n, why = verify(path)
     print(f"{path}: {n} records, {why}\n")
     for line in path.read_text().splitlines():
@@ -406,8 +409,8 @@ def main() -> None:
     r.add_argument("scenario", choices=SCENARIOS)
     r.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     r.add_argument("--no-reset", action="store_true")
-    rp = sub.add_parser("replay", help="verify a run's hash chain and print its timeline")
-    rp.add_argument("run_id")
+    rp = sub.add_parser("replay", help="verify a trace's hash chain and print its timeline")
+    rp.add_argument("run_id", help="a run id from .sandbox/runs, or a trace file such as traces/kill-switch.jsonl")
     d = sub.add_parser("demo", help="the full story, unattended, with the live monitor on :8808")
     d.add_argument("--mode", choices=["live", "record", "replay"], default="replay")
     d.add_argument("--wait", action="store_true", help="wait for Enter before the first incident")
@@ -417,6 +420,9 @@ def main() -> None:
     h = sub.add_parser("hostile", help="replace the model with an adversary and count escapes (no key needed)")
     h.add_argument("--steps", type=int, default=2000)
     h.add_argument("--seed", type=int, default=7)
+    sw = sub.add_parser("sweep", help="press STOP after every event of a rotation, then restart (no key needed)")
+    sw.add_argument("--limit", type=int, help="only the first N stop points")
+    sub.add_parser("judge", help="every check that runs without a model key, one pass/fail table (Docker)")
     w = sub.add_parser("watch", help="leave it running: act on every new leak, ticket or scanner report")
     w.add_argument("--mode", choices=["live", "record"], default="live")
     w.add_argument("--interval", type=float, default=3)
@@ -443,6 +449,7 @@ def main() -> None:
         else:
             results = asyncio.run(evals.run_scenarios(a.repeat, a.only, a.mode))
             print(f"\n{sum(r['pass'] for r in results)}/{len(results)} scenario runs passed")
+            sys.exit(0 if all(r["pass"] for r in results) else 1)
         return
     if a.cmd == "demo":
         try:
@@ -453,6 +460,12 @@ def main() -> None:
     if a.cmd == "hostile":
         from . import hostile
         sys.exit(hostile.main(a.steps, a.seed))
+    if a.cmd == "sweep":
+        from . import sweep
+        sys.exit(sweep.main(a.limit))
+    if a.cmd == "judge":
+        from . import judge
+        sys.exit(judge.main())
     if a.cmd == "watch":
         try:
             asyncio.run(watch(a.mode, a.interval))

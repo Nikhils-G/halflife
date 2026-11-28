@@ -1,0 +1,669 @@
+{
+ "events_in_a_rotation": 34,
+ "baseline_ok": true,
+ "cases": [
+  {
+   "k": 1,
+   "stopped_after": "tool.pending",
+   "events": 13,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 2,
+   "stopped_after": "policy.decision",
+   "events": 13,
+   "in_flight": "read_source",
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 3,
+   "stopped_after": "tool.done",
+   "events": 13,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 4,
+   "stopped_after": "tool.pending",
+   "events": 15,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 5,
+   "stopped_after": "policy.decision",
+   "events": 15,
+   "in_flight": "live_sessions",
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 6,
+   "stopped_after": "tool.done",
+   "events": 15,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 7,
+   "stopped_after": "tool.pending",
+   "events": 17,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 8,
+   "stopped_after": "policy.decision",
+   "events": 17,
+   "in_flight": "prepare_rotation",
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing open: handled the leak again"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 9,
+   "stopped_after": "tool.done",
+   "events": 17,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, storefront, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 10,
+   "stopped_after": "tool.pending",
+   "events": 19,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, storefront, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 11,
+   "stopped_after": "policy.decision",
+   "events": 19,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "old",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, storefront, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 12,
+   "stopped_after": "soak.check",
+   "events": 20,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 13,
+   "stopped_after": "tool.done",
+   "events": 20,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 14,
+   "stopped_after": "tool.pending",
+   "events": 22,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 15,
+   "stopped_after": "policy.decision",
+   "events": 22,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "old",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, worker, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 16,
+   "stopped_after": "soak.check",
+   "events": 23,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 17,
+   "stopped_after": "tool.done",
+   "events": 23,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 18,
+   "stopped_after": "tool.pending",
+   "events": 25,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 19,
+   "stopped_after": "policy.decision",
+   "events": 25,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "old"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved cron, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 20,
+   "stopped_after": "soak.check",
+   "events": 26,
+   "in_flight": "roll_consumer",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved nobody, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 21,
+   "stopped_after": "tool.done",
+   "events": 26,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved nobody, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 22,
+   "stopped_after": "tool.pending",
+   "events": 28,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved nobody, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 23,
+   "stopped_after": "policy.decision",
+   "events": 28,
+   "in_flight": "revoke",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "resumed the open rotation: moved nobody, revoked",
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 24,
+   "stopped_after": "tool.done",
+   "events": 28,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 25,
+   "stopped_after": "tool.pending",
+   "events": 30,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 26,
+   "stopped_after": "policy.decision",
+   "events": 30,
+   "in_flight": "redact_source",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "key already dead: scrubbed the source"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 27,
+   "stopped_after": "tool.done",
+   "events": 30,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 28,
+   "stopped_after": "tool.pending",
+   "events": 32,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 29,
+   "stopped_after": "policy.decision",
+   "events": 32,
+   "in_flight": "file_incident",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 30,
+   "stopped_after": "incident.filed",
+   "events": 33,
+   "in_flight": "file_incident",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 31,
+   "stopped_after": "tool.done",
+   "events": 33,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 32,
+   "stopped_after": "tool.pending",
+   "events": 35,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 33,
+   "stopped_after": "policy.decision",
+   "events": 35,
+   "in_flight": "notify_owner",
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  },
+  {
+   "k": 34,
+   "stopped_after": "tool.done",
+   "events": 35,
+   "in_flight": null,
+   "after_stop": {
+    "storefront": "new",
+    "worker": "new",
+    "cron": "new"
+   },
+   "up_after_stop": true,
+   "nothing_ran_after_stop": true,
+   "resumed": [
+    "nothing left to do"
+   ],
+   "finished": true,
+   "chains_ok": true,
+   "ok": true
+  }
+ ],
+ "failed": [],
+ "seconds": 115.2
+}

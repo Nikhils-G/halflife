@@ -305,7 +305,7 @@ class Engine:
                           detail=json.dumps(detail))
             return {"revoked": False, "blocked": "revoke.old_key_still_in_use", **detail}
         await driver.revoke(old["identity"])
-        self.store.mark_revoked(credential, rot["old"])
+        self.store.mark_revoked(credential, rot["old"], proof_at=time.time())  # rewritten when the proof ends
         self.policy.active.pop(credential)
         ev = self.scanner.evidence.get(rot["evidence"])
         out = {"revoked": True, "key": _label(credential, rot["old"])}
@@ -406,6 +406,8 @@ class Engine:
             current = self.store.current_version(credential)
             users, _ = await self._users_of(credential)
             older = sorted({v for v in users.values() if v < current and not self.store.read(credential, v).get("revoked")})
+            if not older and current > 1 and not self.store.read(credential, current - 1).get("revoked"):
+                older = [current - 1]  # every service moved, but the process died before the old key was revoked
             if older and credential not in self.policy.active:
                 # signed evidence the watcher restored from disk says where the leak came from, when it is there
                 ev = next((e for e in self.scanner.evidence.values()
