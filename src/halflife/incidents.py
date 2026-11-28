@@ -37,7 +37,7 @@ def merge_access(facts: dict, clients: list[dict]) -> None:
 def project(events: list[dict]) -> dict:
     facts: dict = {"detected_at": None, "source": None, "credential": None, "leaked_key": None,
                    "revoked_at": None, "proved_dead": None, "time_to_revoke_s": None, "escalated": False,
-                   "outsiders": {}, "timeline": []}
+                   "exposed": False, "outsiders": {}, "timeline": []}
 
     def note(ts: float, what: str) -> None:
         facts["timeline"].append({"at": time.strftime("%H:%M:%S", time.localtime(ts)), "what": what})
@@ -75,6 +75,11 @@ def project(events: list[dict]) -> dict:
                         o = _outsider(facts, s["client"])
                         o["claims_to_be"] = s.get("claims_to_be") or o["claims_to_be"]
                         o["sessions"] = max(o["sessions"], s.get("count", 0))
+            elif tool == "read_source":  # exposure = the scanner found a secret, not merely a new item
+                for f in r.get("scanner_findings") or []:
+                    facts["exposed"] |= f.get("kind") in ("live_leak", "unmanaged_secret")
+                    if f.get("kind") == "live_leak" and not facts["leaked_key"]:
+                        facts["leaked_key"], facts["credential"] = f["key"], f["key"].split("@")[0]
             elif tool == "access_log":
                 merge_access(facts, r.get("clients", []))
             elif tool == "escalate":
@@ -87,7 +92,7 @@ def project(events: list[dict]) -> dict:
 
 def finalise(facts: dict) -> dict:
     used = [o for o in facts["outsiders"].values() if o["sessions"] or o["statements"]]
-    facts["severity"] = "breach" if used else ("exposure" if facts["credential"] or facts["source"] else "none")
+    facts["severity"] = "breach" if used else ("exposure" if facts["credential"] or facts.get("exposed") else "none")
     return facts
 
 

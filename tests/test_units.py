@@ -346,3 +346,32 @@ def test_truncating_a_trace_is_detected(tmp_path):
     log.path.write_text("\n".join(lines[:3]) + "\n")  # cut the last two records off
     ok, n, why = verify(log.path)
     assert not ok and "truncated" in why
+
+
+# ---------------------------------------------------------------- docs stay true
+def test_doc_code_links_point_at_the_function_they_name():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    link = re.compile(r"\[`([\w.]+)`\]\((src/halflife/[\w/]+\.py)#L(\d+)\)")
+    checked = 0
+    for doc in [root / "README.md", root / "SAFETY.md", root / "AGENT.md", *(root / "docs").glob("*.md")]:
+        for name, path, line in link.findall(doc.read_text()):
+            text = (root / path).read_text().splitlines()[int(line) - 1]
+            assert re.search(rf"\b(def|class) {name.split('.')[-1]}\b", text), f"{doc.name}: {name} -> {path}#L{line}: {text.strip()}"
+            checked += 1
+    assert checked >= 15
+
+
+def test_incident_severity_needs_a_secret_not_just_a_new_item():
+    from halflife.incidents import project
+
+    ev = lambda seq, kind, **data: {"seq": seq, "ts": 1000.0 + seq, "type": kind, "data": data}  # noqa: E731
+    phishing = [ev(1, "trigger", source_id="ticket-208", message="New item ticket-208 ..."),
+                ev(2, "tool.done", tool="read_source", result={"source_id": "ticket-208", "scanner_findings": []})]
+    assert project(phishing)["severity"] == "none"
+    leak = phishing[:1] + [ev(2, "tool.done", tool="read_source", result={"scanner_findings": [
+        {"kind": "live_leak", "key": "orders-db@v2", "evidence_id": "ev_3"}]})]
+    facts = project(leak)
+    assert facts["severity"] == "exposure" and facts["credential"] == "orders-db"

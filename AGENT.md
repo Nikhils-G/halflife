@@ -38,21 +38,24 @@ revoke; pausing or killing at any step before revoke leaves every service workin
 | --- | --- | --- | --- |
 | `list_inventory` | Credentials, owners, tiers, consumers on record | no | - |
 | `read_source` | Read a registered CI log, ticket, chat or document, with scanner findings | no | registered source ids only, never paths; output redacted |
-| `live_sessions` | Live DB/cache sessions per key version and client name | no | managed credentials only |
+| `live_sessions` | Live DB/cache sessions per key version, each labelled by network address: a service name, or `external-N` for anyone else | no | managed credentials only; a client's self-reported name is untrusted and only shown if short and plain |
+| `access_log` | Who used a database key since it was exposed: sessions, statement counts by verb and table, failed logins after the revoke | no | Postgres keys only; an outsider's SQL is reduced to counts before the model sees it |
 | `health` | Real health check of a service and its key versions | no | - |
 | `service_logs` | Last lines of a service log | no | registered services only; redacted |
 | `prepare_rotation` | Create the next key version (enable the idle identity) | yes | needs valid signed evidence for the **current** version; not superuser; one credential at a time; max 3 rotations/hour |
 | `roll_consumer` | Move one service to the new key, soak-test it, roll back automatically on failure | yes | rotation must be prepared; service must really use the credential |
 | `rollback_consumer` | Move one service back to the old key | yes | rotation must be prepared |
-| `revoke` | Revoke the old key and prove it is dead | **irreversible** | refused unless every user reports the new version **and** the server shows zero sessions on the old identity |
+| `revoke` | Revoke the old key and prove it is dead | **irreversible** | refused unless every service reports the new version **and** no session from our services remains on the old identity; an unreachable service or a hidden address blocks; an outsider's session does not (the revoke cuts it off) |
 | `redact_source` | Scrub managed secrets out of a source | yes | managed values only |
-| `file_incident` | Write an incident to the tracker | yes | egress filter: no secret values or patterns |
+| `file_incident` | Write an incident to the tracker; code appends the facts from the audit log (timeline, severity `breach` or `exposure`, outsiders, time to revoke) and pages on-call on a breach | yes | egress filter: no secret values or patterns; codes and links from untrusted sources are stripped |
 | `notify_owner` | Message the owning team (sandbox chat) | yes | egress filter; messages are signed "Halflife, automated" |
 | `escalate` | Page the on-call human; stops all action on that credential | yes | egress filter |
 
 There is **no** shell tool, no git tool, no database-write tool and no tool that can read a secret value.
 The agent's database role (`rotator`) can only manage the two orders identities and end their sessions
-(`CREATEROLE` with `ADMIN` on exactly those roles, plus `pg_signal_backend`); it is not a superuser.
+(`CREATEROLE` with `ADMIN` on exactly those roles but no inherited rights, plus `pg_signal_backend` and
+`pg_read_all_stats`); it is not a superuser and cannot read the orders table. Its limits:
+[docs/THREAT-MODEL.md](docs/THREAT-MODEL.md#known-limits).
 
 ## How a run ends, and how it keeps running
 
@@ -66,6 +69,12 @@ The agent's database role (`rotator`) can only manage the two orders identities 
   Incidents blocked by `blast_radius.one_at_a_time` are queued with their evidence and retried when the
   blocking rotation is finished. `halflife resolve` records an on-call answer; the watcher unfreezes that
   credential and asks the agent to resume the rotation.
+- **Restarts.** The watcher saves its state (seen items, queue, rate history, signed evidence) and, on
+  start, rebuilds any rotation left open from the servers themselves: the key version each service reports
+  and the revoked keys in the store, never from memory. It resumes that rotation, naming the leaked source
+  when the evidence is on disk, and refuses to start a second rotation on top of it
+  (`order.rotation_in_progress_found`). Tested by `kill -9` mid-rotation ([tests/restart](tests/restart/RESULTS.md))
+  and by pressing STOP after every event of a rotation ([tests/sweep](tests/sweep/RESULTS.md)).
 - **`halflife ingest`.** Turns gitleaks or trufflehog JSON findings into sources; the scanner re-verifies
   each against real key values before anything can be rotated.
 
@@ -74,6 +83,7 @@ The agent's database role (`rotator`) can only manage the two orders identities 
 | Use | Model | Why |
 | --- | --- | --- |
 | The agent loop | `deepseekv4.1-flash-1017` via Sarvam's OpenAI-compatible API | In our spike (4 models × 5 runs × 2 steps, all 40 tool calls valid) it was the only one that checked live sessions before rolling in 5/5 runs, which is what finds forgotten consumers. About 2.4 s per step. |
+| Fallback | `sarvam-105b` (or `LLM_FALLBACK_MODEL`) | Used after two consecutive failed model calls (`llm.fallback` in the trace). It is weaker: in one fault-injection run it called `revoke` too early and code refused it ([trace](traces/fault-fallback-revoke-blocked.jsonl)). |
 
 Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `.env`.
 Replay mode needs no key at all.
@@ -90,6 +100,8 @@ Replay mode needs no key at all.
 | `src/halflife/events.py` | Hash-chained event stream and `verify()` |
 | `src/halflife/monitor.py` | The live monitor and STOP endpoint |
 | `src/halflife/consumer.py`, `sandbox.py`, `chaos.py` | The sandbox company, its bootstrap, and the incidents we inject |
+| `src/halflife/incidents.py`, `accesslog.py` | Incident facts projected from the audit log; who used a leaked database key, from the server log |
 | `src/halflife/evals.py` | Scenario evals and the Trap Pack harness |
+| `src/halflife/hostile.py`, `sweep.py`, `judge.py` | The model replaced by an adversary; STOP after every event of a rotation; one command that runs every no-key check |
 | `src/halflife/ingest.py` | gitleaks / trufflehog report parsing |
-| `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `replay`, `stop` |
+| `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `judge`, `hostile`, `sweep`, `replay`, `stop` |
