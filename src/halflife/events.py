@@ -25,6 +25,9 @@ class EventLog:
         self.run_id, self.redact = run_id, redact
         self.path = root / f"{run_id}.jsonl"
         self.prev, self.seq = GENESIS, 0
+        if self.path.exists() and self.path.stat().st_size:  # same run id again: continue the chain, never fork it
+            last = json.loads(self.path.read_text().splitlines()[-1])
+            self.prev, self.seq = last["hash"], last["seq"]
         self.subscribers: set[asyncio.Queue] = set()
 
     def emit(self, type: str, **data) -> dict:

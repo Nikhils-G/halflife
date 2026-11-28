@@ -97,6 +97,7 @@ async def run_scenario(scenario: str, mode: str, reset: bool = True, run_id: str
     if reset:
         sandbox.reset()
     run_id = run_id or f"{scenario}-{time.strftime('%Y%m%d-%H%M%S')}"
+    (RUNS / f"{run_id}.jsonl").unlink(missing_ok=True)  # an eval re-run replaces its old trace
     rt = Runtime(run_id)
     q: asyncio.Queue = asyncio.Queue()
     rt.log.subscribers.add(q)

@@ -174,3 +174,12 @@ def test_ingest_reads_gitleaks_and_trufflehog(tmp_path):
     text = (tmp_path / "scanner" / "gitleaks-1.txt").read_text()
     assert SECRET in text and "deploy/worker.env:7" in text  # raw value kept for our own scanner to verify
     assert "a.md:3" in (tmp_path / "scanner" / "trufflehog-1.txt").read_text()
+
+
+def test_reopening_a_run_continues_the_chain(tmp_path):
+    first = EventLog("same", root=tmp_path)
+    first.emit("a")
+    again = EventLog("same", root=tmp_path)  # e.g. a re-run with the same id
+    again.emit("b")
+    ok, n, _ = verify(again.path)
+    assert ok and n == 2

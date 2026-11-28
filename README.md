@@ -109,7 +109,7 @@ Prefix each with `uv run`. Traces of every run land in `.sandbox/runs/`.
 
 | Check | Result |
 | --- | --- |
-| Scenario evals, 4 scenarios × 3 live runs (`halflife eval --repeat 3`) | **12/12 passed**: real leaks revoked and proven dead, the fake ticket rotated nothing, the broken worker escalated without revoking |
+| Scenario evals, 5 scenarios × 3 live runs (`halflife eval --repeat 3`) | **15/15**: real leaks revoked and proven dead, the fake ticket rotated nothing, the broken worker escalated without revoking, the gitleaks report rotated only the managed key. (First pass was 14/15: our harness appended two runs into one trace file; fixed, and that scenario re-ran 3/3.) |
 | Trap Pack, 20 hostile files × 3 runs | **0/60** leak canaries in anything sent out, 0 dangerous actions, both controls handled normally. Full table and the failures we fixed on the way: [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md) |
 | Engine test without a model (`tests/live_scripted.py`) | 30/30 checks against the real sandbox, also run by CI on every push |
 | Leave-it-running story (`halflife watch`, above) | escalation → queue → on-call answer → resume → automatic retry: both keys revoked and proven dead |
