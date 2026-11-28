@@ -102,7 +102,10 @@ class InjectedFault(Exception):
     """A model-API failure injected on purpose (reliability testing)."""
 
 
-FALLBACK_MODEL = os.environ.get("LLM_FALLBACK_MODEL", "sarvam-105b")
+# a second model on the same key; only a default for Sarvam (other providers name their own, or get none)
+FALLBACK_MODEL = os.environ.get("LLM_FALLBACK_MODEL") or (
+    "sarvam-105b" if "sarvam" in os.environ.get("LLM_BASE_URL", "https://api.sarvam.ai/v2") else None)
+UNKNOWN_PRICE = (300, 1200)  # ₹ per 1M tokens for models we have no price for: keeps the budget stop meaningful
 
 
 class LLM:
@@ -174,7 +177,7 @@ class LLM:
         else:
             raise err
         if r.usage:
-            pin, pout = PRICES.get(self.model, (0, 0))
+            pin, pout = PRICES.get(self.model, UNKNOWN_PRICE)
             self.cost_inr += (r.usage.prompt_tokens * pin + r.usage.completion_tokens * pout) / 1e6
         m = r.choices[0].message
         msg = {"role": "assistant", "content": m.content}

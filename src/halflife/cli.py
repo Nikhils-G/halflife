@@ -105,7 +105,7 @@ def _print_event(e: dict) -> None:
     elif t == "llm.cancelled":
         line = f"  ✖ CANCELLED model request (step {d['step']})"
     elif t in ("trigger", "run.finish", "run.stopped", "run.incomplete", "kill.engaged", "kill.cleanup", "llm.retry",
-               "llm.fallback", "incident.filed", "oncall.paged",
+               "llm.fallback", "incident.filed", "oncall.paged", "run.crashed", "watch.bad_report",
                "watch.queued", "watch.retry", "oncall.answer", "verify.open_items"):
         line = f"[{t}] {json.dumps(d)[:300]}"
     else:
@@ -271,8 +271,16 @@ async def watch(mode: str, interval: float) -> None:
 
     async def handle(message: str, source_id: str | None, kind: str | None) -> None:
         rt.engine.blocks, rt.engine.redacted = [], set()
-        await run_agent(rt.engine, LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log), message, rt.log,
-                        source_id)
+        try:
+            await run_agent(rt.engine, LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log), message,
+                            rt.log, source_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # one bad item must not end the watch: clean up, tell a human, keep going
+            rt.log.emit("run.crashed", source_id=source_id, error=f"{type(e).__name__}: {str(e)[:200]}")
+            await rt.engine.cleanup()
+            await rt.engine._page_human(f"Halflife failed while handling {source_id or 'a resume'}: "
+                                        f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
         for sid in rt.engine.redacted:  # our own redaction is not a new incident
             for p in sources.glob(f"*/{sid}.*"):
                 seen[p] = p.stat().st_mtime
@@ -285,7 +293,10 @@ async def watch(mode: str, interval: float) -> None:
             for report in sorted(inbox.glob("*.json")):
                 if seen.get(report) != report.stat().st_mtime:
                     seen[report] = report.stat().st_mtime
-                    from_report(report)  # each finding becomes a source, picked up just below
+                    try:
+                        from_report(report)  # each finding becomes a source, picked up just below
+                    except (ValueError, KeyError, TypeError) as e:  # a malformed report is logged, not fatal
+                        rt.log.emit("watch.bad_report", report=report.name, error=f"{type(e).__name__}: {e}"[:200])
             new = []
             for path in sorted(sources.glob("*/*")):
                 if seen.get(path) != path.stat().st_mtime:
