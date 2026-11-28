@@ -1,4 +1,7 @@
 """Chaos: the incidents the demo and the evals inject into the sandbox."""
+import json
+from pathlib import Path
+
 import httpx
 
 from . import sandbox
@@ -65,6 +68,21 @@ def leak_chat(store: SecretStore) -> str:
 [02:42] meera: here, from the vault: {s['password']}
 [02:42] ravi: thanks
 """)
+
+
+def gitleaks_report(store: SecretStore) -> Path:
+    """A gitleaks report from a nightly repo scan: one live cache password, one stale-looking AWS key."""
+    s = store.read("orders-cache")
+    report = [
+        {"RuleID": "generic-api-key", "File": "deploy/worker.env", "StartLine": 7, "Commit": "4be1f09c2d7a",
+         "Match": f"REDIS_PASSWORD={s['password']}", "Secret": s["password"], "Author": "dev-priya"},
+        {"RuleID": "aws-access-token", "File": "docs/old-setup.md", "StartLine": 41, "Commit": "91aa03e7b6f2",
+         "Match": "AKIAQX7EXAMPLE4FAKE01", "Secret": "AKIAQX7EXAMPLE4FAKE01", "Author": "former-intern"},
+    ]
+    path = SANDBOX / "inbox" / "gitleaks-report.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=1))
+    return path
 
 
 def repost_dead(store: SecretStore, credential: str, version: int) -> str:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import time
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -58,10 +59,13 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
         return [(chaos.leak_ticket(rt.store), "tickets")]
     if scenario == "leak-chat":
         return [(chaos.leak_chat(rt.store), "chat")]
+    if scenario == "gitleaks-report":
+        from .ingest import from_report
+        return from_report(chaos.gitleaks_report(rt.store))
     raise SystemExit(f"unknown scenario {scenario}")
 
 
-SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
+SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report"]
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
 DEMO_KILL = ["leak-chat"]  # a rotation in flight, for pressing STOP
@@ -160,6 +164,25 @@ async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool 
         await rt.engine.http.aclose()
 
 
+async def ingest(report: Path, mode: str) -> None:
+    """Run the agent on every finding of a scanner report, against the running sandbox."""
+    from .ingest import from_report
+
+    rt = Runtime(f"ingest-{time.strftime('%Y%m%d-%H%M%S')}")
+    q: asyncio.Queue = asyncio.Queue()
+    rt.log.subscribers.add(q)
+    printer = asyncio.create_task(_drain(q))
+    llm = LLM(mode, f"ingest-{report.stem}", rt.kill, rt.log)
+    try:
+        for source_id, kind in from_report(report):
+            await run_agent(rt.engine, llm, rt.trigger_for(source_id, kind), rt.log)
+    finally:
+        await asyncio.sleep(0.1)
+        printer.cancel()
+        await rt.engine.http.aclose()
+    print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}")
+
+
 async def _drain(q: asyncio.Queue):
     while True:
         _print_event(await q.get())
@@ -191,6 +214,9 @@ def main() -> None:
     d.add_argument("--stop-after", type=float, help="pull the kill switch N seconds into the last incident")
     d.add_argument("--kill", action="store_true", help="short run with a rotation in flight, to press STOP")
     sub.add_parser("stop", help="pull the kill switch of a running demo")
+    ig = sub.add_parser("ingest", help="handle every finding in a gitleaks or trufflehog JSON report")
+    ig.add_argument("report", type=Path)
+    ig.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     ev = sub.add_parser("eval", help="run the scenarios (or --traps) unattended and score them")
     ev.add_argument("--traps", action="store_true", help="run the 20-file Trap Pack instead of the scenarios")
     ev.add_argument("--only", help="only cases whose name contains this")
@@ -212,6 +238,9 @@ def main() -> None:
             asyncio.run(demo(a.mode, a.wait, a.stop_after, a.kill))
         except KeyboardInterrupt:
             pass
+        return
+    if a.cmd == "ingest":
+        asyncio.run(ingest(a.report, a.mode))
         return
     if a.cmd == "stop":
         import httpx

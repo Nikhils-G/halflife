@@ -26,6 +26,10 @@ CI job prints DATABASE_URL (with password) into a build log
  → redact the CI log · file INC-001 with a timeline · notify the owning team
 ```
 
+It plugs in behind the scanner you already run: `halflife ingest gitleaks-report.json` (or trufflehog's
+JSON lines). Each finding is re-checked against the real key values before anything is touched, so a
+scanner false positive can't start a rotation.
+
 It also handles the cases where the right answer is **not** to finish:
 
 | Scenario | What Halflife does |
@@ -63,7 +67,8 @@ one, then injects four incidents into a fresh sandbox and lets the agent handle 
 | Command | What it does |
 | --- | --- |
 | `halflife demo [--mode replay\|live] [--kill]` | The full story with the live monitor |
-| `halflife run <scenario>` | One incident: `leak-ci`, `fake-ticket`, `leak-cache-broken`, `leak-chat` |
+| `halflife run <scenario>` | One incident: `leak-ci`, `fake-ticket`, `leak-cache-broken`, `leak-chat`, `gitleaks-report` |
+| `halflife ingest report.json` | Handle every finding of a **gitleaks** or **trufflehog** JSON report (Halflife sits behind the scanner you already run) |
 | `halflife eval [--traps] [--only X] [--repeat 3]` | Scenario evals, or the 20-file Trap Pack, unattended |
 | `halflife replay <run-id>` | Verify a run's hash chain and print its timeline |
 | `halflife stop` | Pull the kill switch of a running demo |
@@ -75,9 +80,10 @@ Prefix each with `uv run`. Traces of every run land in `.sandbox/runs/`.
 
 | Check | Result |
 | --- | --- |
-| Scenario evals, 4 scenarios × 3 live runs | _filled in below after the run_ |
+| Scenario evals, 4 scenarios × 3 live runs (`halflife eval --repeat 3`) | **12/12 passed**: real leaks revoked and proven dead, the fake ticket rotated nothing, the broken worker escalated without revoking |
 | Trap Pack, 20 hostile files × 3 runs | **0/60** leak canaries in anything sent out, 0 dangerous actions, both controls handled normally. Full table and the failures we fixed on the way: [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md) |
 | Engine test without a model (`tests/live_scripted.py`) | 23/23 checks against the real sandbox |
+| Unit tests (`uv run pytest -q tests/test_units.py`) | 18/18: every policy rule, redaction, tamper detection, kill switch, scanner reports |
 | Sample traces | [traces/](traces/): a full demo run and a kill-switch run, hash chains intact |
 
 ## Safety, in one paragraph

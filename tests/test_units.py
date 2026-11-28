@@ -157,3 +157,20 @@ def test_kill_cancels_pending_work():
         with pytest.raises(asyncio.CancelledError):  # and nothing new may start
             await k.run(asyncio.sleep(0))
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- scanner reports
+def test_ingest_reads_gitleaks_and_trufflehog(tmp_path):
+    from halflife.ingest import from_report
+
+    gl = tmp_path / "gl.json"
+    gl.write_text(json.dumps([{"RuleID": "generic-api-key", "File": "deploy/worker.env", "StartLine": 7,
+                               "Commit": "4be1f09c2d7a", "Match": f"REDIS_PASSWORD={SECRET}", "Secret": SECRET}]))
+    th = tmp_path / "th.jsonl"
+    th.write_text(json.dumps({"DetectorName": "AWS", "Raw": "AKIAQX7EXAMPLE4FAKE01",
+                              "SourceMetadata": {"Data": {"Git": {"file": "a.md", "line": 3, "commit": "91aa03e"}}}}) + "\n")
+    items = from_report(gl, tmp_path) + from_report(th, tmp_path)
+    assert items == [("gitleaks-1", "scanner"), ("trufflehog-1", "scanner")]
+    text = (tmp_path / "scanner" / "gitleaks-1.txt").read_text()
+    assert SECRET in text and "deploy/worker.env:7" in text  # raw value kept for our own scanner to verify
+    assert "a.md:3" in (tmp_path / "scanner" / "trufflehog-1.txt").read_text()
