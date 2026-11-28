@@ -39,13 +39,13 @@ class PostgresDriver:
             cur = await conn.execute("SELECT count(*) FROM pg_stat_activity WHERE usename = %s", (identity,))
             return (await cur.fetchone())[0]
 
-    async def breakdown(self, identities: list[str]) -> list[tuple[str, str, int]]:
-        """(identity, client application name, session count) for live sessions."""
+    async def clients(self, identities: list[str]) -> list[dict]:
+        """Live sessions on these identities, with the network address each one comes from."""
         async with await self._admin() as conn:
             cur = await conn.execute(
-                "SELECT usename, coalesce(nullif(application_name, ''), '(unnamed)'), count(*) "
-                "FROM pg_stat_activity WHERE usename = ANY(%s) GROUP BY 1, 2 ORDER BY 1, 2", (identities,))
-            return [tuple(r) for r in await cur.fetchall()]
+                "SELECT usename, host(client_addr), application_name, pid FROM pg_stat_activity "
+                "WHERE usename = ANY(%s) ORDER BY backend_start", (identities,))
+            return [{"identity": u, "addr": a, "app": app or "", "pid": pid} for u, a, app, pid in await cur.fetchall()]
 
     async def revoke(self, identity: str) -> None:
         # PASSWORD NULL matters: NOLOGIN alone keeps the leaked password for the next LOGIN
@@ -55,10 +55,13 @@ class PostgresDriver:
                 "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = %s", (identity,))
 
     async def can_login(self, identity: str, password: str) -> bool:
+        """False only when the server refuses the credential; a server that is down raises instead."""
         try:
             conn = await psycopg.AsyncConnection.connect(**PG, user=identity, password=password, connect_timeout=5)
-        except psycopg.OperationalError:
-            return False
+        except psycopg.OperationalError as e:
+            if any(m in str(e) for m in ("password authentication failed", "not permitted to log in")):
+                return False
+            raise
         await conn.close()
         return True
 
@@ -82,15 +85,11 @@ class ValkeyDriver:
         async with self._admin() as r:
             return sum(1 for c in await r.client_list() if c.get("user") == identity)
 
-    async def breakdown(self, identities: list[str]) -> list[tuple[str, str, int]]:
-        """(identity, client name, connection count) for live connections."""
-        counts: dict[tuple[str, str], int] = {}
+    async def clients(self, identities: list[str]) -> list[dict]:
+        """Live connections on these identities, with the network address each one comes from."""
         async with self._admin() as r:
-            for c in await r.client_list():
-                if c.get("user") in identities:
-                    key = (c["user"], c.get("name") or "(unnamed)")
-                    counts[key] = counts.get(key, 0) + 1
-        return [(u, n, k) for (u, n), k in sorted(counts.items())]
+            return [{"identity": c["user"], "addr": c.get("addr", "").rsplit(":", 1)[0], "app": c.get("name") or "",
+                     "pid": c.get("id")} for c in await r.client_list() if c.get("user") in identities]
 
     async def revoke(self, identity: str) -> None:
         # switching the user off doesn't drop existing connections, so kill them explicitly
@@ -99,9 +98,14 @@ class ValkeyDriver:
             await r.execute_command("CLIENT", "KILL", "USER", identity)
 
     async def can_login(self, identity: str, password: str) -> bool:
+        """False only when the server refuses the credential; a server that is down raises instead."""
         try:
             async with aioredis.Redis(**VK, username=identity, password=password, socket_timeout=5) as r:
                 await r.ping()
             return True
-        except (aioredis.AuthenticationError, aioredis.ResponseError, aioredis.ConnectionError):
+        except aioredis.AuthenticationError:
             return False
+        except aioredis.ResponseError as e:
+            if any(m in str(e) for m in ("WRONGPASS", "NOAUTH", "disabled")):
+                return False
+            raise

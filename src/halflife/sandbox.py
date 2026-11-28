@@ -4,6 +4,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import time
 
 import psycopg
 import redis
@@ -30,6 +31,35 @@ INVENTORY = {
 SERVICES = {"storefront": 18081, "worker": 18082, "cron": 18083}
 SERVICE_USES = {"storefront": ["orders-db", "orders-cache"], "worker": ["orders-db", "orders-cache"],
                 "cron": ["orders-db"]}
+
+
+_addr_cache: tuple[float, dict[str, str] | None] = (0.0, None)
+
+
+def service_addrs() -> dict[str, str] | None:
+    """Network address -> service name for the running service containers, read from Docker.
+
+    Who is "one of ours" is decided by address, never by the client's self-reported name (an intruder
+    can call itself "worker"). None means it could not be determined; callers must then fail closed.
+    """
+    global _addr_cache
+    if time.monotonic() - _addr_cache[0] < 3:
+        return _addr_cache[1]
+    fmt = '{{index .Config.Labels "com.docker.compose.service"}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'
+    addrs: dict[str, str] | None = None
+    try:
+        ids = subprocess.run(["docker", "compose", "--profile", "apps", "ps", "-q", *SERVICES],
+                             capture_output=True, text=True, timeout=10).stdout.split()
+        if ids:
+            out = subprocess.run(["docker", "inspect", "-f", fmt, *ids], capture_output=True, text=True,
+                                 timeout=10).stdout
+            found = {ip: name for name, *ips in (line.split() for line in out.splitlines() if line.strip())
+                     for ip in ips}
+            addrs = found if set(found.values()) >= set(SERVICES) else None  # all services or nothing
+    except (OSError, subprocess.SubprocessError):
+        addrs = None
+    _addr_cache = (time.monotonic(), addrs)
+    return addrs
 
 
 def _pw() -> str:

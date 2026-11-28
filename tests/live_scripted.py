@@ -66,8 +66,24 @@ async def main():
     check("live sessions reveal cron", any(x["client"] == "cron" and x["key"] == "orders-db@v1" for x in s["sessions"]), s)
     r = await eng.call("roll_consumer", {"credential": "orders-db", "consumer": "cron", "reason": "forgotten consumer"})
     check("rolled cron", r.get("rolled") is True, r)
-    r = await eng.call("revoke", {"credential": "orders-db", "reason": "all on v2"})
+    # an outsider logs in with the leaked v1 password and pretends to be one of our services
+    import psycopg
+    from halflife.drivers import PG
+    intruder = await psycopg.AsyncConnection.connect(**PG, user=v1["identity"], password=v1["password"],
+                                                     application_name="worker", autocommit=True)
+    s = await eng.call("live_sessions", {"credential": "orders-db", "reason": "who is on v1"})
+    ext = [x for x in s["sessions"] if x["key"] == "orders-db@v1"]
+    check("outsider flagged by address despite its fake name",
+          ext and ext[0]["client"].startswith("external-") and ext[0]["known_service"] is False
+          and ext[0].get("claims_to_be") == "worker", s)
+    r = await eng.call("revoke", {"credential": "orders-db", "reason": "all services on v2"})
     check("revoked v1 and proved it dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
+    check("an outsider on the old key does not block revoke", r.get("outsider_sessions_cut") == [ext[0]["client"]], r)
+    try:
+        await intruder.execute("SELECT 1")
+        check("revoke cut the outsider off", False)
+    except psycopg.Error:
+        check("revoke cut the outsider off", True)
 
     print("4. after the fact")
     check("completion check: unscrubbed source is open", any("redact it" in i for i in eng.open_items(sid)))

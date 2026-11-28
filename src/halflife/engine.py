@@ -8,6 +8,7 @@ import asyncio
 import itertools
 import json
 import os
+import re
 import time
 
 import httpx
@@ -45,6 +46,8 @@ class Engine:
         self.escalations: set[str | None] = set()  # credentials a human was asked about
         self.blocks: list[str] = []  # rules that blocked the agent; the watcher resets it per run
         self.redacted: set[str] = set()  # sources this engine rewrote, so the watcher doesn't re-trigger
+        self.external: dict[str, str] = {}  # outsider address -> stable label (external-1, ...)
+        self.proof_at: dict[str, float] = {}  # when each revoke's proof login ran (not an outsider)
 
     # ---------------------------------------------------------------- the one door
     async def call(self, tool: str, args: dict) -> dict:
@@ -125,9 +128,27 @@ class Engine:
         if credential not in sandbox.CREDENTIALS:
             raise ValueError(f"{credential} is not rotated by Halflife, so its sessions are not tracked here")
         engine, pair = sandbox.CREDENTIALS[credential]
-        rows = await self.drivers[engine].breakdown(list(pair))
-        return {"credential": credential, "sessions": [
-            {"key": self._key_for_identity(credential, ident), "client": client, "count": n} for ident, client, n in rows]}
+        services = sandbox.service_addrs()
+        groups: dict[tuple[str, str], dict] = {}
+        for c in await self.drivers[engine].clients(list(pair)):
+            label = self._client_label(c["addr"], services)
+            g = groups.setdefault((c["identity"], label), {
+                "key": self._key_for_identity(credential, c["identity"]), "client": label,
+                "known_service": None if services is None else label in sandbox.SERVICES, "count": 0})
+            g["count"] += 1
+            if g["known_service"] is False and c["app"]:
+                # the name an outsider gives itself is attacker-written: shown only if short and plain
+                self.untrusted.add(c["app"])
+                g["claims_to_be"] = c["app"] if re.fullmatch(r"[A-Za-z0-9_.-]{1,24}", c["app"]) else "(unprintable)"
+        return {"credential": credential, "sessions": list(groups.values())}
+
+    def _client_label(self, addr: str | None, services: dict[str, str] | None) -> str:
+        """Service name for our own containers, a stable external-N for anyone else (never a raw address)."""
+        if services is None:
+            return "unverified"
+        if addr in services:
+            return services[addr]
+        return self.external.setdefault(addr or "local", f"external-{len(self.external) + 1}")
 
     def _key_for_identity(self, credential: str, identity: str) -> str:
         for v in range(self.store.current_version(credential), 0, -1):
@@ -208,23 +229,33 @@ class Engine:
         # verified on the servers, not taken from the model: nobody may still use the old key
         on_old = [s for s in self._users_of(credential)
                   if (await self._health(s))["versions"].get(credential) != rot["new"]]
+        # only our own services can hold a revoke back; an outsider on the old key is cut off by the revoke
         for _ in range(20):
-            sessions = await driver.breakdown([old["identity"]])
-            if not sessions:
+            services = sandbox.service_addrs()
+            clients = await driver.clients([old["identity"]])
+            blocking = [c for c in clients if services is None or c["addr"] in services]  # unknown map: fail closed
+            if not blocking:
                 break
             await asyncio.sleep(0.5)
-        if on_old or sessions:
+        outsiders = [c for c in clients if c not in blocking]
+        if on_old or blocking:
             detail = {"services_not_on_new_key": on_old,
-                      "old_key_sessions": [{"client": c, "count": n} for _, c, n in sessions]}
+                      "old_key_sessions": [{"client": self._client_label(c["addr"], services)} for c in blocking]}
             self.log.emit("policy.decision", tool="revoke", verdict="block", rule="revoke.old_key_still_in_use",
                           detail=json.dumps(detail))
             return {"revoked": False, "blocked": "revoke.old_key_still_in_use", **detail}
         await driver.revoke(old["identity"])
-        dead = not await driver.can_login(old["identity"], old["password"])
         self.store.mark_revoked(credential, rot["old"])
         self.policy.active.pop(credential)
         ev = self.scanner.evidence.get(rot["evidence"])
-        out = {"revoked": True, "key": _label(credential, rot["old"]), "proved_dead": dead}
+        out = {"revoked": True, "key": _label(credential, rot["old"])}
+        try:
+            out["proved_dead"] = not await driver.can_login(old["identity"], old["password"])
+        except Exception as e:  # e.g. the server is down: report it, never claim a proof we don't have
+            out["proved_dead"], out["proof_error"] = None, f"{type(e).__name__}: {str(e)[:120]}"
+        self.proof_at[credential] = time.time()
+        if outsiders:
+            out["outsider_sessions_cut"] = sorted({self._client_label(c["addr"], services) for c in outsiders})
         if ev and ev.detected_at:
             out["seconds_from_detection"] = round(time.time() - ev.detected_at)
         return out

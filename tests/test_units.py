@@ -183,3 +183,22 @@ def test_reopening_a_run_continues_the_chain(tmp_path):
     again.emit("b")
     ok, n, _ = verify(again.path)
     assert ok and n == 2
+
+
+# ---------------------------------------------------------------- proof of death
+def test_can_login_counts_only_auth_failures_as_dead(monkeypatch):
+    import psycopg
+    from halflife.drivers import PostgresDriver
+
+    async def refuse(**kw):
+        raise psycopg.OperationalError('FATAL:  password authentication failed for user "orders_a"')
+
+    async def down(**kw):
+        raise psycopg.OperationalError("connection failed: Connection refused")
+
+    d = PostgresDriver("x")
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", refuse)
+    assert asyncio.run(d.can_login("orders_a", "old")) is False
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", down)
+    with pytest.raises(psycopg.OperationalError):  # a dead server is not a dead key
+        asyncio.run(d.can_login("orders_a", "old"))
