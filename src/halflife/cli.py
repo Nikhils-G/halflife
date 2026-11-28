@@ -71,13 +71,21 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
         rt.background.append(asyncio.create_task(chaos.intruder(SANDBOX / "sources" / "ci" / f"{sid}.log", 4)))
         await asyncio.sleep(5)  # attackers are fast: the scraper is already in when the alert lands
         return [(sid, "ci")]
+    if scenario == "leak-faults":  # model calls 2 and 3 fail (see SCENARIO_FAULTS) and the database restarts
+        async def blip():
+            await asyncio.sleep(14)
+            await asyncio.to_thread(chaos.restart_db)
+        rt.background.append(asyncio.create_task(blip()))
+        return [(chaos.leak_chat(rt.store), "chat")]
     if scenario == "gitleaks-report":
         from .ingest import from_report
         return from_report(chaos.gitleaks_report(rt.store))
     raise SystemExit(f"unknown scenario {scenario}")
 
 
-SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder"]
+SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder",
+             "leak-faults"]
+SCENARIO_FAULTS = {"leak-faults": {2, 3}}  # model calls that fail on purpose
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat"]
 DEMO_KILL = ["leak-chat"]  # a rotation in flight, for pressing STOP
@@ -97,6 +105,7 @@ def _print_event(e: dict) -> None:
     elif t == "llm.cancelled":
         line = f"  ✖ CANCELLED model request (step {d['step']})"
     elif t in ("trigger", "run.finish", "run.stopped", "run.incomplete", "kill.engaged", "kill.cleanup", "llm.retry",
+               "llm.fallback", "incident.filed", "oncall.paged",
                "watch.queued", "watch.retry", "oncall.answer", "verify.open_items"):
         line = f"[{t}] {json.dumps(d)[:300]}"
     else:
@@ -114,7 +123,7 @@ async def run_scenario(scenario: str, mode: str, reset: bool = True, run_id: str
     rt.log.subscribers.add(q)
     printer = asyncio.create_task(_drain(q))
     items = await _setup(scenario, rt)
-    llm = LLM(mode, scenario, rt.kill, rt.log)
+    llm = LLM(mode, scenario, rt.kill, rt.log, SCENARIO_FAULTS.get(scenario))
     results = []
     try:
         for source_id, kind in items:

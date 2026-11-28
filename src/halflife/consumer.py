@@ -37,7 +37,8 @@ async def connect(credential: str, version: int):
     if credential == "orders-db":
         pool = AsyncConnectionPool(make_conninfo(host=PG_HOST, dbname="shop", user=s["identity"],
                                                  password=s["password"], application_name=NAME),
-                                   min_size=1, max_size=3, open=False)
+                                   min_size=1, max_size=3, open=False,
+                                   check=AsyncConnectionPool.check_connection)  # survive a database restart
         await pool.open(wait=True, timeout=10)
         return pool
     r = aioredis.Redis(host=VK_HOST, username=s["identity"], password=s["password"],

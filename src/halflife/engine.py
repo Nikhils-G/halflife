@@ -53,6 +53,9 @@ class Engine:
     async def call(self, tool: str, args: dict) -> dict:
         args = dict(args)
         reason = str(args.pop("reason", ""))
+        cred = args.get("credential")
+        if isinstance(cred, str) and re.fullmatch(r"(.+)@v\d+", cred) and cred.rsplit("@v", 1)[0] in sandbox.INVENTORY:
+            args["credential"] = cred.rsplit("@v", 1)[0]  # weaker models pass the key label ("orders-db@v1")
         call_id = next(self._calls)
         self.log.emit("tool.pending", call=call_id, tool=tool, args=args, reason=reason)
         decision = self.policy.check(tool, args)

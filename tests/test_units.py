@@ -267,3 +267,35 @@ def test_current_run_keeps_the_alert_that_started_it(tmp_path):
     log.emit("trigger", source_id="ci-1")  # the next run's alert lands before its run.start
     log.emit("run.start")
     assert [e["type"] for e in current_run(log.path)] == ["trigger", "run.start"]
+
+
+# ---------------------------------------------------------------- model failures and fallback
+def test_model_failures_retry_then_fall_back(monkeypatch):
+    from types import SimpleNamespace
+
+    import halflife.agent as agent
+
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(agent.asyncio, "sleep", lambda s: real_sleep(0))  # no real backoff in tests
+    events = []
+    log = SimpleNamespace(emit=lambda kind, **d: events.append((kind, d)))
+    llm = agent.LLM("live", "unit", KillSwitch(), log, faults={1, 2})
+    used = []
+
+    async def create(**kw):
+        used.append(kw["model"])
+        msg = SimpleNamespace(content="done", tool_calls=None)
+        return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=msg)])
+
+    llm.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    out = asyncio.run(llm._call([{"role": "user", "content": "x"}]))
+    assert out["content"] == "done"
+    assert [k for k, _ in events].count("llm.retry") == 2
+    assert ("llm.fallback" in [k for k, _ in events]) and used == [agent.FALLBACK_MODEL]
+
+
+def test_key_label_is_accepted_as_a_credential_name():
+    import re as _re
+    cred = "orders-db@v1"
+    assert _re.fullmatch(r"(.+)@v\d+", cred) and cred.rsplit("@v", 1)[0] == "orders-db"

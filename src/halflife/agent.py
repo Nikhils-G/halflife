@@ -98,9 +98,20 @@ TOOLS = [
 ]
 
 
+class InjectedFault(Exception):
+    """A model-API failure injected on purpose (reliability testing)."""
+
+
+FALLBACK_MODEL = os.environ.get("LLM_FALLBACK_MODEL", "sarvam-105b")
+
+
 class LLM:
-    def __init__(self, mode: str, scenario: str, kill, log):
+    def __init__(self, mode: str, scenario: str, kill, log, faults: set[int] | None = None):
         self.mode, self.scenario, self.kill, self.log = mode, scenario, kill, log
+        self.model = MODEL
+        # model calls to fail on purpose, e.g. HALFLIFE_FAULTS_LLM=2,3 (fault injection for the reliability eval)
+        self.faults = faults or {int(n) for n in os.environ.get("HALFLIFE_FAULTS_LLM", "").split(",") if n.strip()}
+        self.calls = 0
         self.path = RECORDINGS / f"{scenario}.json"
         self.recorded = json.loads(self.path.read_text()) if mode == "replay" else []
         self.step = 0
@@ -138,23 +149,32 @@ class LLM:
         return msg
 
     async def _call(self, messages: list[dict]) -> dict:
+        failures = 0
         for attempt in range(4):  # retry rate limits, server errors and timeouts with backoff
             try:
-                r = await self.client.chat.completions.create(model=MODEL, messages=messages, tools=TOOLS,
+                self.calls += 1
+                if self.calls in self.faults:
+                    raise InjectedFault(f"injected: model API unavailable on call {self.calls}")
+                r = await self.client.chat.completions.create(model=self.model, messages=messages, tools=TOOLS,
                                                               **self.params)
                 break
-            except (APITimeoutError, APIConnectionError) as e:
+            except (APITimeoutError, APIConnectionError, InjectedFault) as e:
                 err = e
             except APIStatusError as e:
                 if e.status_code not in (429, 500, 502, 503, 504):
                     raise
                 err = e
-            self.log.emit("llm.retry", attempt=attempt + 1, error=f"{type(err).__name__}")
+            failures += 1
+            self.log.emit("llm.retry", attempt=attempt + 1, error=f"{type(err).__name__}: {str(err)[:80]}")
+            if failures == 2 and FALLBACK_MODEL and self.model != FALLBACK_MODEL:
+                self.log.emit("llm.fallback", model_from=self.model, model_to=FALLBACK_MODEL,
+                              reason="two consecutive failures")
+                self.model = FALLBACK_MODEL  # a second model on the same key keeps the incident moving
             await asyncio.sleep(2 ** attempt)
         else:
             raise err
         if r.usage:
-            pin, pout = PRICES.get(MODEL, (0, 0))
+            pin, pout = PRICES.get(self.model, (0, 0))
             self.cost_inr += (r.usage.prompt_tokens * pin + r.usage.completion_tokens * pout) / 1e6
         m = r.choices[0].message
         msg = {"role": "assistant", "content": m.content}

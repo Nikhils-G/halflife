@@ -141,6 +141,11 @@ async def intruder(source: Path, minutes: float = 5.0) -> None:
             await asyncio.sleep(3)  # cut off, or the key is dead: try again, like a real bot
 
 
+def restart_db() -> None:
+    """The database restarts mid-incident (an infrastructure failure the agent must ride out)."""
+    subprocess.run(["docker", "compose", "restart", "postgres"], capture_output=True, timeout=60, check=True)
+
+
 def leak_with_intruder(store: SecretStore) -> str:
     """The CI leak, plus a bot that has already scraped it (for `halflife chaos leak-intruder`)."""
     sid = leak_ci(store)

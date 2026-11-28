@@ -206,6 +206,9 @@ def _event(trace: Path, kind: str) -> dict | None:
 
 
 SCENARIO_CHECKS = {
+    "leak-faults": lambda s, t: ((_has(t, "revoke", "proved_dead", True) or "escalate" in s["actions"])
+                                 and _event(t, "llm.fallback") is not None,
+                                 "model failures and a database restart: still converged or escalated cleanly"),
     "leak-intruder": lambda s, t: (_has(t, "revoke", "proved_dead", True)
                                    and (_event(t, "incident.filed") or {}).get("severity") == "breach"
                                    and _event(t, "oncall.paged") is not None,
