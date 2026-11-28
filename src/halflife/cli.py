@@ -295,7 +295,7 @@ async def watch(mode: str, interval: float) -> None:
                     seen[report] = report.stat().st_mtime
                     try:
                         from_report(report)  # each finding becomes a source, picked up just below
-                    except (ValueError, KeyError, TypeError) as e:  # a malformed report is logged, not fatal
+                    except Exception as e:  # a malformed report is logged, never fatal to the watch
                         rt.log.emit("watch.bad_report", report=report.name, error=f"{type(e).__name__}: {e}"[:200])
             new = []
             for path in sorted(sources.glob("*/*")):
@@ -312,7 +312,7 @@ async def watch(mode: str, interval: float) -> None:
                     rt.engine.policy.escalated.discard(cred)
                     rt.engine.escalations.discard(cred)
                     rt.log.emit("oncall.answer", credential=cred, note=a["note"])
-                    msg = (f"On-call answered your escalation about {cred}: \"{a['note']}\". The rotation of {cred} "
+                    msg = (f"On-call answered your escalation about {cred}: \"{rt.redact(a['note'])}\". The rotation of {cred} "
                            f"is still open and its old key is still valid. Resume it: move the services that are "
                            f"still on the old key, then revoke it.")
                     rt.log.emit("trigger", source_id=None, message=msg)

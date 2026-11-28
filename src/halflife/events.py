@@ -6,9 +6,11 @@ Records are redacted before they are hashed or written: no raw secret ever reach
 import asyncio
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
+from .safety.redact import redact_tree
 from .secret_store import SANDBOX
 
 RUNS = SANDBOX / "runs"
@@ -29,15 +31,21 @@ class EventLog:
             last = json.loads(self.path.read_text().splitlines()[-1])
             self.prev, self.seq = last["hash"], last["seq"]
         self.subscribers: set[asyncio.Queue] = set()
+        self.seq_run_start = 0
 
     def emit(self, type: str, **data) -> dict:
         self.seq += 1
-        raw = {"seq": self.seq, "ts": round(time.time(), 3), "run": self.run_id, "type": type,
-               "data": data, "prev": self.prev}
-        record = json.loads(self.redact(json.dumps(raw, default=str, ensure_ascii=False)))
+        if type == "run.start":
+            self.seq_run_start = self.seq  # identifies the incident in progress (used to de-duplicate pages)
+        record = {"seq": self.seq, "ts": round(time.time(), 3), "run": self.run_id, "type": type,
+                  "data": redact_tree(json.loads(json.dumps(data, default=str)), self.redact), "prev": self.prev}
         record["hash"] = self.prev = _digest(record)
         with self.path.open("a") as f:
             f.write(json.dumps(record, sort_keys=True) + "\n")
+        # the head anchor lives outside the log, so cutting records off the end is detected too
+        tmp = self.path.with_suffix(".head.tmp")
+        tmp.write_text(json.dumps({"seq": self.seq, "hash": self.prev}))
+        os.replace(tmp, self.path.with_suffix(".head"))
         for q in self.subscribers:
             q.put_nowait(record)
         return record
@@ -54,4 +62,10 @@ def verify(path: Path) -> tuple[bool, int, str]:
         if _digest(record) != claimed:
             return False, n, f"record {n}: content was modified"
         prev = claimed
-    return True, n, "chain intact"
+    head = path.with_suffix(".head")
+    if head.exists():
+        anchor = json.loads(head.read_text())
+        if anchor != {"seq": n, "hash": prev}:
+            return False, n, f"head anchor says {anchor['seq']} records; the log has {n} (truncated or rewritten)"
+        return True, n, "chain intact, head anchor matches"
+    return True, n, "chain intact (no head anchor to check truncation against)"

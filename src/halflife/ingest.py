@@ -15,7 +15,13 @@ def _findings(text: str) -> tuple[str, list[dict]]:
         data = json.loads(text)
         findings = data if isinstance(data, list) else [data]
     except json.JSONDecodeError:  # trufflehog writes one JSON object per line
-        findings = [json.loads(line) for line in text.splitlines() if line.strip()]
+        findings = []
+        for line in text.splitlines():
+            try:
+                findings.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue  # a broken line in a report is skipped, the rest still counts
+    findings = [f for f in findings if isinstance(f, dict)]  # anything else in a report is ignored, not fatal
     # tell the tools apart by their fields: a one-line trufflehog file is also valid JSON
     tool = "trufflehog" if any("DetectorName" in f for f in findings) else "gitleaks"
     return tool, findings

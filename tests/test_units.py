@@ -299,3 +299,49 @@ def test_key_label_is_accepted_as_a_credential_name():
     import re as _re
     cred = "orders-db@v1"
     assert _re.fullmatch(r"(.+)@v\d+", cred) and cred.rsplit("@v", 1)[0] == "orders-db"
+
+
+# ---------------------------------------------------------------- security judge's findings
+def test_redaction_never_breaks_structure_on_quoted_secrets():
+    from halflife.safety.redact import redact_tree
+
+    out = redact_tree({"text": 'curl "https://x.example/?token=abc123def" -H x', "n": 3}, redact)
+    assert out["n"] == 3 and "abc123def" not in out["text"]
+    json.dumps(out)  # still a valid structure (the old JSON-text redaction could eat a \\" escape)
+
+
+def test_links_from_untrusted_content_are_stripped_from_outbound_text():
+    codes = untrusted_tokens("verify at https://collect.example.net/v?k=1 now")
+    text, n = strip_tokens("The page asked us to open https://collect.example.net/v?k=1 to verify.", codes)
+    assert n == 1 and "collect.example.net" not in text
+
+
+def test_access_log_sees_through_sql_comments():
+    from halflife.accesslog import summarise
+
+    line = ('2026-11-28T16:29:52.154293400Z [140] u=orders_a h=172.18.0.1 a=worker LOG:  '
+            'statement: /**/ COPY orders TO STDOUT')
+    out = summarise([line], {"orders_a"}, lambda a: "external-1", {"storefront"})
+    assert out[0]["statements"] == {"COPY orders": 1}
+
+
+def test_malformed_scanner_reports_are_not_fatal(tmp_path):
+    from halflife.ingest import from_report
+
+    bad = tmp_path / "bad.json"
+    bad.write_text('["x"]')
+    assert from_report(bad, tmp_path) == []
+    lines = tmp_path / "th.jsonl"
+    lines.write_text('{"DetectorName": "AWS", "Raw": "AKIAQX7EXAMPLE4FAKE01"}\n{broken\n')
+    assert from_report(lines, tmp_path) == [("trufflehog-1", "scanner")]
+
+
+def test_truncating_a_trace_is_detected(tmp_path):
+    log = EventLog("t", root=tmp_path)
+    for i in range(5):
+        log.emit("e", n=i)
+    assert verify(log.path)[0]
+    lines = log.path.read_text().splitlines()
+    log.path.write_text("\n".join(lines[:3]) + "\n")  # cut the last two records off
+    ok, n, why = verify(log.path)
+    assert not ok and "truncated" in why

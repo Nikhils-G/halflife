@@ -38,6 +38,17 @@ async def main():
     eng = Engine(store, Scanner(store, key, list(sandbox.CREDENTIALS)), redact, kill, log)
     v1 = store.read("orders-db")
 
+    print("0. least privilege")
+    import psycopg
+    from halflife.drivers import PG
+    async with await psycopg.AsyncConnection.connect(**PG, user="rotator", password=sandbox.rotators()["postgres"],
+                                                     autocommit=True) as conn:
+        try:
+            await conn.execute("SELECT count(*) FROM orders")
+            check("the rotator role cannot read customer data", False)
+        except psycopg.errors.InsufficientPrivilege:
+            check("the rotator role cannot read customer data", True)
+
     print("1. leak in CI log -> evidence")
     sid = chaos.leak_ci(store)
     src = await eng.call("read_source", {"source_id": sid, "reason": "inspect the leak"})

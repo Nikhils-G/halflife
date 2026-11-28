@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 LINE = re.compile(r"^(?P<ts>\S+) \[(?P<pid>\d+)\] u=(?P<user>\S+) h=(?P<host>\S+) a=.*? "
                   r"(?P<level>LOG|FATAL|ERROR):  (?P<msg>.*)$")
 STATEMENT = re.compile(r"^(?:statement|execute [^:]*): (?P<sql>.*)$")
-TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE|TABLE|JOIN)\s+\"?([A-Za-z0-9_.]+)", re.I)
+TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE|TABLE|JOIN|COPY)\s+\"?([A-Za-z0-9_.]+)", re.I)
 VERBS = {"SELECT", "INSERT", "UPDATE", "DELETE", "COPY", "ALTER", "DROP", "CREATE", "TRUNCATE", "GRANT"}
 REFUSED = ("password authentication failed", "not permitted to log in")
+COMMENTS = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
 
 
 def _ts(raw: str) -> float:
@@ -56,9 +57,10 @@ def summarise(lines: list[str], identities: set[str], label, known: set[str] | N
             if ignore_failures_until is None or _ts(m["ts"]) > ignore_failures_until:
                 c["failed_logins"] += 1
         elif (s := STATEMENT.match(msg)) and c["known_service"] is not True:  # services' heartbeats are noise
-            verb = s["sql"].split(None, 1)[0].upper() if s["sql"].strip() else ""
+            sql = COMMENTS.sub(" ", s["sql"]).strip()
+            verb = sql.split(None, 1)[0].upper() if sql else ""
             if verb in VERBS:
-                t = TABLE.search(s["sql"])
+                t = TABLE.search(sql)
                 table = t[1].lower() if t and re.fullmatch(r"[a-z0-9_.]{1,30}", t[1].lower()) else "(other)"
                 c["statements"][f"{verb} {table}"] += 1
     for c in clients.values():

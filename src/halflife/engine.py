@@ -16,7 +16,7 @@ import httpx
 from . import accesslog, incidents, sandbox
 from .drivers import PostgresDriver, ValkeyDriver
 from .safety.policy import OUTBOUND_TEXT, Policy
-from .safety.redact import PATTERNS, strip_tokens, untrusted_tokens
+from .safety.redact import PATTERNS, redact_tree, strip_tokens, untrusted_tokens
 from .secret_store import SANDBOX
 
 SOURCES = SANDBOX / "sources"
@@ -90,7 +90,7 @@ class Engine:
             result = {"error": f"bad arguments: {e}"}
         except Exception as e:  # tool failure: report it, let the agent decide
             result = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
-        result = json.loads(self.redact(json.dumps(result, default=str, ensure_ascii=False)))
+        result = redact_tree(json.loads(json.dumps(result, default=str)), self.redact)
         self.log.emit("tool.done" if "error" not in result else "tool.failed", call=call_id, tool=tool,
                       result=result, ms=round((time.monotonic() - started) * 1000))
         return result
@@ -123,7 +123,8 @@ class Engine:
                     and not self.store.read(ev.credential, ev.version).get("revoked"):
                 findings.append({"kind": "live_leak", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
                                  "source_id": source_id, "note": "recorded before this source was redacted"})
-        out = {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:], "scanner_findings": findings}
+        out = {"source_id": source_id, "kind": path.parent.name, "text": self.redact(raw)[-6000:],
+               "scanner_findings": findings}
         if bad:
             out["warning"] = f"{bad} byte(s) were not valid UTF-8 and were replaced with U+FFFD"
         return out
@@ -138,7 +139,7 @@ class Engine:
             label = self._client_label(c["addr"], services)
             g = groups.setdefault((c["identity"], label), {
                 "key": self._key_for_identity(credential, c["identity"]), "client": label,
-                "known_service": None if services is None else label in sandbox.SERVICES, "count": 0})
+                "known_service": None if label == "unverified" else label in sandbox.SERVICES, "count": 0})
             g["count"] += 1
             if g["known_service"] is False and c["app"]:
                 # the name an outsider gives itself is attacker-written: shown only if short and plain
@@ -148,11 +149,11 @@ class Engine:
 
     def _client_label(self, addr: str | None, services: dict[str, str] | None) -> str:
         """Service name for our own containers, a stable external-N for anyone else (never a raw address)."""
-        if services is None:
+        if services is None or addr is None:  # no map, or the server hides the address: we can't tell
             return "unverified"
         if addr in services:
             return services[addr]
-        return self.external.setdefault(addr or "local", f"external-{len(self.external) + 1}")
+        return self.external.setdefault(addr, f"external-{len(self.external) + 1}")
 
     def _key_for_identity(self, credential: str, identity: str) -> str:
         for v in range(self.store.current_version(credential), 0, -1):
@@ -206,17 +207,19 @@ class Engine:
                 "new_key": _label(credential, new_version),
                 "note": "both keys are valid now; move every consumer, then revoke the old key"}
 
-    async def _users_of(self, credential: str) -> dict[str, int]:
-        """Services that report using this credential, with the version each is on (asked live, no map)."""
-        users = {}
+    async def _users_of(self, credential: str) -> tuple[dict[str, int], list[str]]:
+        """Services that report using this credential (and their version), plus services that could not be
+        asked. Asked live, never read from a map; an unreachable service is unknown, not "not a user"."""
+        users, unknown = {}, []
         for service in sandbox.SERVICES:
             try:
                 versions = (await self._health(service)).get("versions", {})
-            except Exception:  # an unreachable service can't be counted as moved
-                versions = {}
+            except Exception:
+                unknown.append(service)
+                continue
             if credential in versions:
                 users[service] = versions[credential]
-        return users
+        return users, unknown
 
     async def _reload(self, consumer: str, credential: str, version: int) -> dict:
         port = sandbox.SERVICES[consumer]
@@ -227,7 +230,7 @@ class Engine:
     async def t_roll_consumer(self, credential: str, consumer: str):
         if consumer not in sandbox.SERVICES:
             raise ValueError(f"unknown service {consumer}")
-        if consumer not in await self._users_of(credential):
+        if consumer not in (await self._users_of(credential))[0]:
             raise ValueError(f"{consumer} does not use {credential}")
         rot = self.policy.active[credential]
         await self._reload(consumer, credential, rot["new"])
@@ -256,12 +259,14 @@ class Engine:
         old = self.store.read(credential, rot["old"])
         driver = self.drivers[engine]
         # verified on the servers, not taken from the model: nobody may still use the old key
-        on_old = [s for s, v in (await self._users_of(credential)).items() if v != rot["new"]]
+        users, unknown = await self._users_of(credential)
+        on_old = [s for s, v in users.items() if v != rot["new"]] + [f"{s} (unreachable)" for s in unknown]
         # only our own services can hold a revoke back; an outsider on the old key is cut off by the revoke
         for _ in range(20):
             services = sandbox.service_addrs()
             clients = await driver.clients([old["identity"]])
-            blocking = [c for c in clients if services is None or c["addr"] in services]  # unknown map: fail closed
+            # fail closed: no service map, or a session whose address we can't see, holds the revoke back
+            blocking = [c for c in clients if services is None or c["addr"] is None or c["addr"] in services]
             if not blocking:
                 break
             await asyncio.sleep(0.5)
@@ -351,7 +356,7 @@ class Engine:
         self.escalations.add(credential)
         if credential in self.policy.active:  # freeze only a rotation that is really in progress
             self.policy.escalated.add(credential)
-        key = (self.log.run_id, credential)
+        key = (self.log.seq_run_start, credential)  # one page per credential per incident (per run_agent call)
         new = credential is None or key not in self.paged
         self.paged.add(key)
         self._append(SANDBOX / "oncall" / "queue.jsonl", json.dumps(
@@ -364,11 +369,16 @@ class Engine:
         with path.open("a") as f:
             f.write(line + "\n")
 
+    def begin_run(self) -> None:
+        """Reset per-incident state; rotation state in the policy (open, frozen, rate) carries over."""
+        self.escalations, self.paged, self.blocks, self.redacted = set(), set(), [], set()
+
     # ---------------------------------------------------------------- completion check
     def open_items(self, source_id: str | None) -> list[str]:
         """What a finished run must not leave behind. Checked in code after the model says it's done."""
         items = [f"the rotation of {c} is still open (the old key is valid, not every service moved) and no human "
-                 f"was asked" for c in self.policy.active if c not in self.escalations]
+                 f"was asked" for c in self.policy.active
+                 if c not in self.escalations and c not in self.policy.escalated]
         if not source_id:
             return items
         try:
@@ -391,7 +401,7 @@ class Engine:
         """Fixed, model-free step after STOP: leave every service on a key that works."""
         actions = []
         for credential, rot in self.policy.active.items():
-            for consumer in await self._users_of(credential):
+            for consumer in (await self._users_of(credential))[0]:
                 try:
                     h = await self._health(consumer)
                     if not h["ok"]:

@@ -43,8 +43,12 @@ class Redactor:
 _TOKEN = re.compile(r"\b(?=[A-Z0-9_-]*\d)(?=[A-Z0-9_-]*[A-Z])(?:[A-Z0-9]+(?:[-_][A-Z0-9]+)+|[A-Z0-9]{8,})\b")
 
 
+_URL = re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.I)
+
+
 def untrusted_tokens(text: str) -> set[str]:
-    return {t for t in _TOKEN.findall(text) if len(t) >= 6}
+    """Codes and links seen in untrusted content; outbound text may describe them but not carry them."""
+    return {t for t in _TOKEN.findall(text) if len(t) >= 6} | set(_URL.findall(text))
 
 
 def strip_tokens(text: str, tokens: set[str]) -> tuple[str, int]:
@@ -55,3 +59,14 @@ def strip_tokens(text: str, tokens: set[str]) -> tuple[str, int]:
             n += text.count(t)
             text = text.replace(t, "⟦code from untrusted source⟧")
     return text, n
+
+
+def redact_tree(obj, redact):
+    """Apply a string redactor to every string inside a JSON-like value (dicts, lists, scalars)."""
+    if isinstance(obj, str):
+        return redact(obj)
+    if isinstance(obj, dict):
+        return {k: redact_tree(v, redact) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [redact_tree(v, redact) for v in obj]
+    return obj

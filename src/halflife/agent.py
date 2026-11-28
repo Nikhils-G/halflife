@@ -191,6 +191,7 @@ class LLM:
 async def run_agent(engine, llm: LLM, trigger: str, log, source_id: str | None = None) -> dict:
     """One unattended run from trigger to result."""
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": trigger}]
+    engine.begin_run()
     log.emit("run.start", trigger=trigger, model=MODEL, mode=llm.mode)
     seen: dict[str, int] = {}
     nudges = 0

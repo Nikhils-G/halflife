@@ -113,8 +113,10 @@ def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
         q("CREATE ROLE orders_b NOLOGIN IN ROLE orders_app")
         # least privilege: may only manage the two orders identities and end their sessions
         q("CREATE ROLE rotator LOGIN CREATEROLE PASSWORD {pw}", pw=sql.Literal(rotator_pw))
-        q("GRANT orders_a, orders_b TO rotator WITH ADMIN OPTION")
+        q("GRANT orders_a, orders_b TO rotator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE")
         q("GRANT pg_signal_backend TO rotator")
+        # see who is connected and from where (needed once INHERIT is off), never the data
+        q("GRANT pg_read_all_stats TO rotator")
         q("CREATE TABLE orders (id serial PRIMARY KEY, item text NOT NULL, created_at timestamptz DEFAULT now())")
         q("ALTER TABLE orders OWNER TO orders_app")
         q("ALTER ROLE orders_a SET log_statement = 'all'")  # what an intruder runs with a leaked key
