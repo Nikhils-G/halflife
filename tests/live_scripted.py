@@ -5,6 +5,7 @@ on their own. Run: uv run python tests/live_scripted.py   (resets the sandbox fi
 """
 import asyncio
 import os
+import sys
 
 os.environ.setdefault("HALFLIFE_SOAK", "3")
 
@@ -73,6 +74,15 @@ async def main():
     check("revoke reports time from detection", isinstance(r.get("seconds_from_detection"), int), r)
     r = await eng.call("redact_source", {"source_id": sid, "reason": "scrub the log"})
     check("completion check: nothing open after redact", eng.open_items(sid) == [], eng.open_items(sid))
+    sid4 = chaos.leak_chat(store)  # leak v2, redact it before rotating: evidence must survive the redaction
+    await eng.call("read_source", {"source_id": sid4, "reason": "inspect"})
+    await eng.call("redact_source", {"source_id": sid4, "reason": "scrub first"})
+    src = await eng.call("read_source", {"source_id": sid4, "reason": "re-read after redaction"})
+    check("evidence survives redaction", any(f["kind"] == "live_leak" and f["key"] == "orders-db@v2"
+                                             for f in src["scanner_findings"]), src["scanner_findings"])
+    check("completion check: scrubbed but unrotated leak is open",
+          any("still live" in i for i in eng.open_items(sid4)), eng.open_items(sid4))
+    eng.escalations.add("orders-db")  # this scripted run hands it to a human so the later steps stay as they were
     check("CI log scrubbed", v1["password"] not in (SANDBOX / "sources/ci/ci-4471.log").read_text())
     r = await eng.call("notify_owner", {"credential": "orders-db", "message": f"leaked: {v1['password']}", "reason": "x"})
     check("egress blocks a secret in a message", r.get("blocked") == "egress.secret_in_outbound")
@@ -125,6 +135,7 @@ async def main():
     await eng.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))
+    return not failed
 
 
-asyncio.run(main())
+sys.exit(0 if asyncio.run(main()) else 1)

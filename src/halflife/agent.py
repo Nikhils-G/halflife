@@ -96,6 +96,9 @@ class LLM:
         if mode != "replay":
             if not os.environ.get("LLM_API_KEY"):
                 raise SystemExit("LLM_API_KEY is not set. Add a key to .env, or use --mode replay (no key, no cost).")
+            # tuned for Sarvam; other providers keep their defaults (newer OpenAI models reject both settings)
+            self.params = {"temperature": 0.2, "max_tokens": 4096} if "sarvam" in os.environ.get(
+                "LLM_BASE_URL", "https://api.sarvam.ai/v2") else {}
             self.client = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://api.sarvam.ai/v2"),
                                       api_key=os.environ["LLM_API_KEY"], timeout=60, max_retries=0)
 
@@ -126,7 +129,7 @@ class LLM:
         for attempt in range(4):  # retry rate limits, server errors and timeouts with backoff
             try:
                 r = await self.client.chat.completions.create(model=MODEL, messages=messages, tools=TOOLS,
-                                                              temperature=0.2, max_tokens=4096)
+                                                              **self.params)
                 break
             except (APITimeoutError, APIConnectionError) as e:
                 err = e

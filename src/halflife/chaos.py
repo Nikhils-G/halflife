@@ -100,3 +100,10 @@ async def break_consumer(consumer: str, credential: str, version: int) -> dict:
     async with httpx.AsyncClient(timeout=10) as http:
         r = await http.post(f"http://127.0.0.1:{port}/chaos", json={"credential": credential, "version": version})
         return r.json()
+
+
+async def fix_consumer(consumer: str) -> dict:
+    """What on-call does after an escalation: fix the service's configuration."""
+    port = sandbox.SERVICES[consumer]
+    async with httpx.AsyncClient(timeout=10) as http:
+        return (await http.post(f"http://127.0.0.1:{port}/chaos/clear")).json()

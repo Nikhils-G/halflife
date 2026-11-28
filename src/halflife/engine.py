@@ -43,6 +43,8 @@ class Engine:
         self.incidents = itertools.count(1)
         self.untrusted: set[str] = set()  # codes seen in sources this run; never carried out verbatim
         self.escalations: set[str | None] = set()  # credentials a human was asked about
+        self.blocks: list[str] = []  # rules that blocked the agent; the watcher resets it per run
+        self.redacted: set[str] = set()  # sources this engine rewrote, so the watcher doesn't re-trigger
 
     # ---------------------------------------------------------------- the one door
     async def call(self, tool: str, args: dict) -> dict:
@@ -55,6 +57,7 @@ class Engine:
                       rule=decision.rule, detail=decision.detail)
         if decision.verdict == "block":
             self.log.emit("tool.blocked", call=call_id, tool=tool, rule=decision.rule)
+            self.blocks.append(decision.rule)
             return {"blocked": decision.rule, "detail": decision.detail}
         if decision.verdict == "escalate":
             await self._page_human(decision.detail, args.get("credential"))
@@ -106,8 +109,14 @@ class Engine:
         path = self._source_path(source_id)
         raw, bad = read_untrusted(path)
         self.untrusted |= untrusted_tokens(raw)
-        out = {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:],
-               "scanner_findings": self.scanner.scan(source_id, raw)}
+        findings = self.scanner.scan(source_id, raw)
+        cited = {f.get("evidence_id") for f in findings}
+        for ev in self.scanner.evidence.values():  # evidence outlives redaction: the key is live until revoked
+            if ev.source_id == source_id and ev.id not in cited \
+                    and not self.store.read(ev.credential, ev.version).get("revoked"):
+                findings.append({"kind": "live_leak", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
+                                 "source_id": source_id, "note": "recorded before this source was redacted"})
+        out = {"source_id": source_id, "kind": path.parent.name, "text": raw[-6000:], "scanner_findings": findings}
         if bad:
             out["warning"] = f"{bad} byte(s) were not valid UTF-8 and were replaced with U+FFFD"
         return out
@@ -229,6 +238,7 @@ class Engine:
         for value, label in values.items():
             raw = raw.replace(value.encode(), f"[REDACTED by Halflife: {label}]".encode())
         path.write_bytes(raw)
+        self.redacted.add(source_id)
         return {"source_id": source_id, "redacted": hits}
 
     async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
@@ -271,14 +281,15 @@ class Engine:
             raw, _ = read_untrusted(self._source_path(source_id))
         except ValueError:
             return items
+        # liveness comes from the evidence, not the text: a leak that was already scrubbed is still a live key
+        for ev in {e.credential: e for e in self.scanner.evidence.values() if e.source_id == source_id}.values():
+            live = not self.store.read(ev.credential, ev.version).get("revoked")
+            if live and ev.credential not in self.escalations and ev.credential not in self.policy.active:
+                items.append(f"⟦{ev.credential}@v{ev.version}⟧ leaked in {source_id} is still live: it was neither "
+                             f"rotated nor escalated")
         for value, label in self.store.all_values().items():
-            if value not in raw:
-                continue
-            cred, version = label.rsplit("@v", 1)
-            live = not self.store.read(cred, int(version)).get("revoked")
-            if live and cred not in self.escalations and cred not in self.policy.active:
-                items.append(f"⟦{label}⟧ leaked in {source_id} is still live: it was neither rotated nor escalated")
-            items.append(f"{source_id} still contains ⟦{label}⟧: redact it")
+            if value in raw:
+                items.append(f"{source_id} still contains ⟦{label}⟧: redact it")
         return items
 
     # ---------------------------------------------------------------- after a kill

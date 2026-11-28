@@ -38,7 +38,9 @@ def _pw() -> str:
 
 def _compose(*args: str) -> None:
     # consumers run as the host user, so reset can delete the files they write
-    env = {**os.environ, "HALFLIFE_UID": str(os.getuid()), "HALFLIFE_GID": str(os.getgid())}
+    # Windows has no getuid; Docker Desktop maps bind-mount ownership there anyway
+    uid, gid = getattr(os, "getuid", lambda: 1000)(), getattr(os, "getgid", lambda: 1000)()
+    env = {**os.environ, "HALFLIFE_UID": str(uid), "HALFLIFE_GID": str(gid)}
     p = subprocess.run(["docker", "compose", "--profile", "apps", *args], capture_output=True, text=True, env=env)
     if p.returncode:
         raise RuntimeError(f"docker compose {' '.join(args)} failed:\n{p.stderr[-2000:]}")

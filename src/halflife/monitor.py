@@ -161,6 +161,11 @@ function handle(e){if(seen.has(e.seq))return;seen.add(e.seq);const d=e.data;
    if(d.result)r.append(el('div','res',JSON.stringify(d.result).slice(0,400)));
    if(d.tool==='revoke'&&d.result&&d.result.revoked)stopClock(e.ts);break}
  case 'llm.cancelled':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('span','badge can','CANCELLED'),el('span',null,'model request (step '+d.step+')'));break}
+ case 'verify.open_items':{const r=row('escalated',e.ts);r.querySelector('.h').append(el('span','badge esc','COMPLETION CHECK'),el('span',null,'sent back to finish (attempt '+d.attempt+')'));r.append(el('div','res',d.items.join('\n')));break}
+ case 'run.incomplete':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'■ incomplete, handed to a human'));r.append(el('div','res',d.items.join('\n')));break}
+ case 'watch.queued':{const r=row('escalated',e.ts);r.querySelector('.h').append(el('span','badge esc','QUEUED'),el('span',null,d.source_id+': '+d.reason));break}
+ case 'watch.retry':{const r=row('trigger',e.ts);r.querySelector('.h').append(el('b',null,'↻ retry'),el('span',null,d.source_id+': the blocking rotation is finished'));break}
+ case 'oncall.answer':{const r=row('trigger',e.ts);r.querySelector('.h').append(el('b',null,'☎ on-call answered'),el('span',null,d.credential+': "'+d.note+'"'));break}
  case 'run.finish':{heldClock();const r=row('finish',e.ts);r.querySelector('.h').append(el('b',null,'✓ done'));r.append(el('div',null,d.summary||''));
    $('#status').textContent='watching';break}
  case 'run.stopped':{const r=row('stopbox',e.ts);r.querySelector('.h').append(el('b',null,'■ stopped: '+d.reason));break}

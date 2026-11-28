@@ -121,3 +121,10 @@ async def reload(t: Target):
 async def chaos(t: Target):
     broken.add((t.credential, t.version))
     return {"armed": [t.credential, t.version]}
+
+
+@app.post("/chaos/clear")
+async def chaos_clear():
+    broken.clear()  # the operator fixed the service's config
+    log.info("config fixed: credential allowlist updated")
+    return {"cleared": True}

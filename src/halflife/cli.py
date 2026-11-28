@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import signal
 import sys
 import time
 from pathlib import Path
@@ -84,7 +85,8 @@ def _print_event(e: dict) -> None:
         line = f"  ✖ CANCELLED {d['tool']} ({d['reason']})"
     elif t == "llm.cancelled":
         line = f"  ✖ CANCELLED model request (step {d['step']})"
-    elif t in ("trigger", "run.finish", "run.stopped", "kill.engaged", "kill.cleanup", "llm.retry"):
+    elif t in ("trigger", "run.finish", "run.stopped", "run.incomplete", "kill.engaged", "kill.cleanup", "llm.retry",
+               "watch.queued", "watch.retry", "oncall.answer", "verify.open_items"):
         line = f"[{t}] {json.dumps(d)[:300]}"
     else:
         return
@@ -183,6 +185,123 @@ async def ingest(report: Path, mode: str) -> None:
     print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
+CHAOS = {"leak-ci": chaos.leak_ci, "leak-ticket": chaos.leak_ticket, "leak-chat": chaos.leak_chat,
+         "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report}
+
+
+async def inject(kind: str) -> None:
+    """Drop an incident into the running sandbox; `halflife watch` picks it up by itself."""
+    store = SecretStore()
+    if kind == "break-worker":
+        print(await chaos.break_consumer("worker", "orders-cache", store.current_version("orders-cache") + 1))
+    elif kind == "fix-worker":
+        print(await chaos.fix_consumer("worker"))
+    else:
+        print(f"injected {kind}: {CHAOS[kind](store)}")
+
+
+def resolve(credential: str, note: str) -> None:
+    """On-call answers an escalation; the watcher resumes the open rotation."""
+    path = SANDBOX / "oncall" / "answers.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps({"ts": time.time(), "credential": credential, "note": note}) + "\n")
+    print(f"answer recorded for {credential}; a running `halflife watch` resumes it within a few seconds")
+
+
+def retry_trigger(rt: Runtime, source_id: str) -> str | None:
+    """Re-raise a queued leak from its signed evidence: the source itself may have been redacted meanwhile."""
+    for ev in rt.scanner.evidence.values():
+        if ev.source_id == source_id and not rt.store.read(ev.credential, ev.version).get("revoked"):
+            msg = (f"Scanner alert (retry): source {source_id} leaked a live managed credential (evidence {ev.id}, "
+                   f"key ⟦{ev.credential}@v{ev.version}⟧). It was blocked earlier because another rotation was open; "
+                   f"that rotation is finished now. The source may already be redacted. Respond.")
+            rt.log.emit("trigger", source_id=source_id, message=msg)
+            return msg
+    return None
+
+
+async def watch(mode: str, interval: float) -> None:
+    """Leave it running: watch sources and scanner reports, act on new items, retry blocked ones."""
+    import uvicorn
+
+    from .ingest import from_report
+    from .monitor import create_app
+
+    rt = Runtime(f"watch-{time.strftime('%Y%m%d-%H%M%S')}")
+    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}), host="127.0.0.1", port=MONITOR_PORT,
+                                           log_level="warning"))
+    serving = asyncio.create_task(server.serve())
+    q: asyncio.Queue = asyncio.Queue()
+    rt.log.subscribers.add(q)
+    printer = asyncio.create_task(_drain(q))
+    sources, inbox, answers = SANDBOX / "sources", SANDBOX / "inbox", SANDBOX / "oncall" / "answers.jsonl"
+    stamp = lambda paths: {p: p.stat().st_mtime for p in paths}  # noqa: E731
+    seen = stamp(sources.glob("*/*")) | stamp(inbox.glob("*.json"))  # what is already there is history
+    answered = len(answers.read_text().splitlines()) if answers.exists() else 0
+    waiting: list[tuple[str, str]] = []  # blocked by one-rotation-at-a-time; retried when it clears
+    print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{MONITOR_PORT}\n"
+          f"  Try `uv run halflife chaos leak-chat` in another terminal.  Ctrl+C or STOP to end.\n")
+    rt.log.emit("watch.start", interval=interval, mode=mode)
+
+    async def handle(message: str, source_id: str | None, kind: str | None) -> None:
+        rt.engine.blocks, rt.engine.redacted = [], set()
+        await run_agent(rt.engine, LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log), message, rt.log,
+                        source_id)
+        for sid in rt.engine.redacted:  # our own redaction is not a new incident
+            for p in sources.glob(f"*/{sid}.*"):
+                seen[p] = p.stat().st_mtime
+        if source_id and "blast_radius.one_at_a_time" in rt.engine.blocks:
+            waiting.append((source_id, kind))  # its signed evidence stays in the scanner for the retry
+            rt.log.emit("watch.queued", source_id=source_id, reason="another rotation is open; retry when it clears")
+
+    try:
+        while not rt.kill.killed:
+            for report in sorted(inbox.glob("*.json")):
+                if seen.get(report) != report.stat().st_mtime:
+                    seen[report] = report.stat().st_mtime
+                    from_report(report)  # each finding becomes a source, picked up just below
+            new = []
+            for path in sorted(sources.glob("*/*")):
+                if seen.get(path) != path.stat().st_mtime:
+                    seen[path] = path.stat().st_mtime
+                    new.append((path.stem, path.parent.name))
+            for source_id, kind in new:
+                await handle(rt.trigger_for(source_id, kind), source_id, kind)
+            if answers.exists():
+                lines = answers.read_text().splitlines()
+                for line in lines[answered:]:
+                    a = json.loads(line)
+                    cred = a["credential"]
+                    rt.engine.policy.escalated.discard(cred)
+                    rt.engine.escalations.discard(cred)
+                    rt.log.emit("oncall.answer", credential=cred, note=a["note"])
+                    msg = (f"On-call answered your escalation about {cred}: \"{a['note']}\". The rotation of {cred} "
+                           f"is still open and its old key is still valid. Resume it: move the services that are "
+                           f"still on the old key, then revoke it.")
+                    rt.log.emit("trigger", source_id=None, message=msg)
+                    await handle(msg, None, None)
+                answered = len(lines)
+            if waiting and not rt.engine.policy.active:  # the blocking rotation is done: retry
+                retry, waiting[:] = list(waiting), []
+                rt.engine.escalations = {c for c in rt.engine.escalations if c in rt.engine.policy.active}
+                for source_id, kind in retry:
+                    rt.log.emit("watch.retry", source_id=source_id)
+                    await handle(retry_trigger(rt, source_id) or rt.trigger_for(source_id, kind), source_id, kind)
+            await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        if not rt.kill.killed:
+            raise
+    if rt.kill.killed:
+        await rt.engine.cleanup()
+    ok, n, _ = verify(rt.log.path)
+    print(f"\n  stopped. trace: {rt.log.path}  ({n} records, chain {'intact' if ok else 'BROKEN'})")
+    server.should_exit = True
+    await serving
+    printer.cancel()
+    await rt.engine.http.aclose()
+
+
 async def _drain(q: asyncio.Queue):
     while True:
         _print_event(await q.get())
@@ -199,6 +318,8 @@ def replay(run_id: str) -> None:
 
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)  # status lines must show up even when output is piped
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `halflife replay … | head` ends quietly
     load_dotenv()
     p = argparse.ArgumentParser(prog="halflife", description="Leaked credential to revoked, unattended.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -215,6 +336,14 @@ def main() -> None:
     d.add_argument("--stop-after", type=float, help="pull the kill switch N seconds into the last incident")
     d.add_argument("--kill", action="store_true", help="short run with a rotation in flight, to press STOP")
     sub.add_parser("stop", help="pull the kill switch of a running demo")
+    w = sub.add_parser("watch", help="leave it running: act on every new leak, ticket or scanner report")
+    w.add_argument("--mode", choices=["live", "record"], default="live")
+    w.add_argument("--interval", type=float, default=3)
+    c = sub.add_parser("chaos", help="inject an incident into the running sandbox")
+    c.add_argument("kind", choices=[*CHAOS, "break-worker", "fix-worker"])
+    rs = sub.add_parser("resolve", help="answer an escalation as on-call; a running watch resumes the job")
+    rs.add_argument("credential")
+    rs.add_argument("note")
     ig = sub.add_parser("ingest", help="handle every finding in a gitleaks or trufflehog JSON report")
     ig.add_argument("report", type=Path)
     ig.add_argument("--mode", choices=["live", "record", "replay"], default="live")
@@ -239,6 +368,18 @@ def main() -> None:
             asyncio.run(demo(a.mode, a.wait, a.stop_after, a.kill))
         except KeyboardInterrupt:
             pass
+        return
+    if a.cmd == "watch":
+        try:
+            asyncio.run(watch(a.mode, a.interval))
+        except KeyboardInterrupt:
+            pass
+        return
+    if a.cmd == "chaos":
+        asyncio.run(inject(a.kind))
+        return
+    if a.cmd == "resolve":
+        resolve(a.credential, a.note)
         return
     if a.cmd == "ingest":
         asyncio.run(ingest(a.report, a.mode))
