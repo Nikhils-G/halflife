@@ -1,10 +1,13 @@
 """halflife up | run <scenario> | demo | stop | replay <run-id>"""
 import argparse
 import asyncio
+import itertools
 import json
+import os
 import signal
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,7 +18,7 @@ from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
 from .safety.kill import KillSwitch
 from .safety.redact import Redactor
-from .scanner import Scanner
+from .scanner import Evidence, Scanner
 from .secret_store import SANDBOX, SecretStore
 
 MONITOR_PORT = 8808
@@ -105,7 +108,8 @@ def _print_event(e: dict) -> None:
     elif t == "llm.cancelled":
         line = f"  ✖ CANCELLED model request (step {d['step']})"
     elif t in ("trigger", "run.finish", "run.stopped", "run.incomplete", "kill.engaged", "kill.cleanup", "llm.retry",
-               "llm.fallback", "incident.filed", "oncall.paged", "run.crashed", "watch.bad_report",
+               "llm.fallback", "incident.filed", "oncall.paged", "run.crashed", "watch.bad_report", "recovery",
+               "watch.restored",
                "watch.queued", "watch.retry", "oncall.answer", "verify.open_items"):
         line = f"[{t}] {json.dumps(d)[:300]}"
     else:
@@ -262,12 +266,41 @@ async def watch(mode: str, interval: float) -> None:
     printer = asyncio.create_task(_drain(q))
     sources, inbox, answers = SANDBOX / "sources", SANDBOX / "inbox", SANDBOX / "oncall" / "answers.jsonl"
     stamp = lambda paths: {p: p.stat().st_mtime for p in paths}  # noqa: E731
-    seen = stamp(sources.glob("*/*")) | stamp(inbox.glob("*.json"))  # what is already there is history
-    answered = len(answers.read_text().splitlines()) if answers.exists() else 0
+    state_path = SANDBOX / "state" / "watch.json"
     waiting: list[tuple[str, str]] = []  # blocked by one-rotation-at-a-time; retried when it clears
+    if state_path.exists():  # a restart: carry on where the last process stopped
+        saved = json.loads(state_path.read_text())
+        seen = {Path(k): v for k, v in saved["seen"].items()}  # anything newer arrived while we were down
+        waiting = [tuple(w) for w in saved["waiting"]]
+        answered = saved["answered"]
+        rt.engine.policy.rotation_times = saved["rotation_times"]
+        rt.engine.policy.escalated = set(saved["escalated"])
+        restored = 0
+        for d in saved["evidence"]:  # evidence read back from disk is trusted only if its signature checks
+            ev = Evidence(**d)
+            rt.scanner.evidence[ev.id] = ev
+            if rt.scanner.valid(ev.id):
+                restored += 1
+            else:
+                del rt.scanner.evidence[ev.id]
+        rt.scanner._ids = itertools.count(1 + max((int(i.split("_")[1]) for i in rt.scanner.evidence), default=0))
+        rt.log.emit("watch.restored", sources_seen=len(seen), queued=len(waiting), evidence=restored)
+    else:
+        seen = stamp(sources.glob("*/*")) | stamp(inbox.glob("*.json"))  # first start: what is there is history
+        answered = len(answers.read_text().splitlines()) if answers.exists() else 0
+
+    def save() -> None:
+        state_path.parent.mkdir(exist_ok=True)
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
+                                   "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
+                                   "escalated": sorted(rt.engine.policy.escalated),
+                                   "evidence": [asdict(e) for e in rt.scanner.evidence.values()]}))
+        os.replace(tmp, state_path)
     print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{MONITOR_PORT}\n"
           f"  Try `uv run halflife chaos leak-chat` in another terminal.  Ctrl+C or STOP to end.\n")
     rt.log.emit("watch.start", interval=interval, mode=mode)
+    recovered = await rt.engine.recover()  # rotations left half-done are rebuilt from the servers, then resumed
 
     async def handle(message: str, source_id: str | None, kind: str | None) -> None:
         rt.engine.blocks, rt.engine.redacted = [], set()
@@ -289,6 +322,15 @@ async def watch(mode: str, interval: float) -> None:
             rt.log.emit("watch.queued", source_id=source_id, reason="another rotation is open; retry when it clears")
 
     try:
+        for r in recovered:
+            path = next(sources.glob(f"*/{r['source_id']}.*"), None) if r["source_id"] else None
+            sid, kind = (path.stem, path.parent.name) if path else (None, None)
+            msg = (f"Halflife restarted and found the rotation of {r['credential']} still open: "
+                   f"{', '.join(r['on_old'])} still on {r['old_key']}, the rest on {r['new_key']}. Both keys are valid. "
+                   + (f"The leak came from source {sid}. " if sid else "")
+                   + "Resume it: move the services still on the old key, then revoke it.")
+            rt.log.emit("trigger", source_id=sid, message=msg)
+            await handle(msg, sid, kind)
         while not rt.kill.killed:
             for report in sorted(inbox.glob("*.json")):
                 if seen.get(report) != report.stat().st_mtime:
@@ -297,13 +339,11 @@ async def watch(mode: str, interval: float) -> None:
                         from_report(report)  # each finding becomes a source, picked up just below
                     except Exception as e:  # a malformed report is logged, never fatal to the watch
                         rt.log.emit("watch.bad_report", report=report.name, error=f"{type(e).__name__}: {e}"[:200])
-            new = []
-            for path in sorted(sources.glob("*/*")):
-                if seen.get(path) != path.stat().st_mtime:
-                    seen[path] = path.stat().st_mtime
-                    new.append((path.stem, path.parent.name))
-            for source_id, kind in new:
-                await handle(rt.trigger_for(source_id, kind), source_id, kind)
+            for path in [p for p in sorted(sources.glob("*/*")) if seen.get(p) != p.stat().st_mtime]:
+                message = rt.trigger_for(path.stem, path.parent.name)
+                save()  # its signed evidence is on disk first; the item counts as seen only once handled
+                await handle(message, path.stem, path.parent.name)
+                seen[path] = path.stat().st_mtime
             if answers.exists():
                 lines = answers.read_text().splitlines()
                 for line in lines[answered:]:
@@ -324,6 +364,7 @@ async def watch(mode: str, interval: float) -> None:
                 for source_id, kind in retry:
                     rt.log.emit("watch.retry", source_id=source_id)
                     await handle(retry_trigger(rt, source_id) or rt.trigger_for(source_id, kind), source_id, kind)
+            save()
             await asyncio.sleep(interval)
     except asyncio.CancelledError:
         if not rt.kill.killed:

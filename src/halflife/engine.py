@@ -49,7 +49,6 @@ class Engine:
         self.blocks: list[str] = []  # rules that blocked the agent; the watcher resets it per run
         self.redacted: set[str] = set()  # sources this engine rewrote, so the watcher doesn't re-trigger
         self.external: dict[str, str] = {}  # outsider address -> stable label (external-1, ...)
-        self.proof_at: dict[str, float] = {}  # when each revoke's proof login ran (not an outsider)
         self.paged: set[tuple[str, str | None]] = set()  # (run, credential) already paged: one page each
 
     # ---------------------------------------------------------------- the one door
@@ -187,7 +186,9 @@ class Engine:
         since = min(exposed) - 5 if exposed else time.time() - 900
         lines = await asyncio.to_thread(accesslog.read_postgres, since)
         services = sandbox.service_addrs()
-        proof = self.proof_at.get(credential)
+        # when our proof logins ran: kept with the revoked key on disk, so a restart can't turn them into an outsider
+        proof = max((self.store.read(credential, v).get("proof_at") or 0
+                     for v in range(1, self.store.current_version(credential) + 1)), default=0)
         clients = accesslog.summarise(lines, set(pair), lambda addr: self._client_label(addr, services),
                                       None if services is None else set(sandbox.SERVICES),
                                       proof + 1.0 if proof else None)  # our own proof login is not an outsider
@@ -213,6 +214,15 @@ class Engine:
         engine, pair = sandbox.CREDENTIALS[credential]
         old = self.store.read(credential)
         new_identity = pair[1] if old["identity"] == pair[0] else pair[0]
+        # never re-key an identity something still uses (e.g. a rotation left open by a crashed process)
+        users, unknown = await self._users_of(credential)
+        busy = [s for s, v in users.items() if v != old["version"]] + [f"{s} (unreachable)" for s in unknown]
+        if busy or await self.drivers[engine].clients([new_identity]):
+            detail = (f"{credential} already has a rotation in progress ({', '.join(busy) or 'live sessions on the '
+                      f'idle identity'}); resume it instead of starting another")
+            self.log.emit("policy.decision", tool="prepare_rotation", verdict="block",
+                          rule="order.rotation_in_progress_found", detail=detail)
+            return {"blocked": "order.rotation_in_progress_found", "detail": detail}
         password = await self.drivers[engine].enable(new_identity)
         new_version = old["version"] + 1
         self.store.add_version(credential, {"credential": credential, "version": new_version,
@@ -303,7 +313,7 @@ class Engine:
             out["proved_dead"] = not await driver.can_login(old["identity"], old["password"])
         except Exception as e:  # e.g. the server is down: report it, never claim a proof we don't have
             out["proved_dead"], out["proof_error"] = None, f"{type(e).__name__}: {str(e)[:120]}"
-        self.proof_at[credential] = time.time()
+        self.store.mark_revoked(credential, rot["old"], proof_at=time.time())
         if outsiders:
             out["outsider_sessions_cut"] = sorted({self._client_label(c["addr"], services) for c in outsiders})
         if ev and ev.detected_at:
@@ -385,6 +395,28 @@ class Engine:
         path.parent.mkdir(exist_ok=True)
         with path.open("a") as f:
             f.write(line + "\n")
+
+    async def recover(self) -> list[dict]:
+        """After a restart: rebuild open rotations from the real state of the servers, not from memory.
+
+        A rotation is open when some service still reports an older, unrevoked version than the current one.
+        """
+        found = []
+        for credential in sandbox.CREDENTIALS:
+            current = self.store.current_version(credential)
+            users, _ = await self._users_of(credential)
+            older = sorted({v for v in users.values() if v < current and not self.store.read(credential, v).get("revoked")})
+            if older and credential not in self.policy.active:
+                # signed evidence the watcher restored from disk says where the leak came from, when it is there
+                ev = next((e for e in self.scanner.evidence.values()
+                           if e.credential == credential and e.version == older[0]), None)
+                self.policy.active[credential] = {"old": older[0], "new": current,
+                                                  "evidence": ev.id if ev else "recovered"}
+                found.append({"credential": credential, "old_key": _label(credential, older[0]),
+                              "new_key": _label(credential, current), "source_id": ev.source_id if ev else None,
+                              "on_old": sorted(s for s, v in users.items() if v == older[0])})
+        self.log.emit("recovery", open_rotations=found)
+        return found
 
     def begin_run(self) -> None:
         """Reset per-incident state; rotation state in the policy (open, frozen, rate) carries over."""

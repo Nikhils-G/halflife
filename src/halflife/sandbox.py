@@ -79,7 +79,7 @@ def _compose(*args: str) -> None:
 def reset() -> dict:
     """Recreate the sandbox from scratch with fresh credentials; returns the rotator passwords."""
     _compose("down", "-v", "--remove-orphans")
-    for d in ("boot", "secrets", "logs", "sources"):
+    for d in ("boot", "secrets", "logs", "sources", "state", "inbox", "tracker", "chat", "oncall"):
         shutil.rmtree(SANDBOX / d, ignore_errors=True)
         (SANDBOX / d).mkdir(parents=True)
     boot = SANDBOX / "boot"

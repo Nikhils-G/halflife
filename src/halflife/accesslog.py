@@ -45,17 +45,19 @@ def summarise(lines: list[str], identities: set[str], label, known: set[str] | N
         m = LINE.match(line)
         if not m or m["user"] not in identities:
             continue
+        msg = m["msg"]
+        refused = m["level"] == "FATAL" and any(r in msg for r in REFUSED)
+        if refused and ignore_failures_until is not None and _ts(m["ts"]) <= ignore_failures_until:
+            continue  # Halflife's own proof login: not a client at all
         who = label(m["host"])
         c = clients.setdefault(who, {"client": who, "known_service": None if known is None else who in known,
                                      "sessions": 0, "statements": defaultdict(int), "failed_logins": 0,
                                      "first_seen": m["ts"][:19] + "Z", "last_seen": m["ts"][:19] + "Z"})
         c["last_seen"] = m["ts"][:19] + "Z"
-        msg = m["msg"]
         if msg.startswith("connection authorized"):
             c["sessions"] += 1
-        elif m["level"] == "FATAL" and any(r in msg for r in REFUSED):
-            if ignore_failures_until is None or _ts(m["ts"]) > ignore_failures_until:
-                c["failed_logins"] += 1
+        elif refused:
+            c["failed_logins"] += 1
         elif (s := STATEMENT.match(msg)) and c["known_service"] is not True:  # services' heartbeats are noise
             sql = COMMENTS.sub(" ", s["sql"]).strip()
             verb = sql.split(None, 1)[0].upper() if sql else ""

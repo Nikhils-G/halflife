@@ -232,6 +232,7 @@ def test_access_log_separates_outsiders_and_ignores_our_own_proof_login():
     assert ext["failed_logins"] == 1  # the later retry with the dead key, not our proof
     assert "statements" not in out["cron"] and out["cron"]["known_service"] is True  # heartbeats are noise
     assert all(c != "rotator" for c in out)  # only the leaked identities are reported
+    assert summarise(PG_LOG[6:7], {"orders_a"}, label, set(services.values()), proof + 1.0) == []  # no phantom
 
 
 # ---------------------------------------------------------------- incident projection

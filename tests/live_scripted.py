@@ -162,6 +162,36 @@ async def main():
     await eng._page_human("worker rejects v2", "orders-cache")  # direct: every tool call is denied after STOP
     check("completion check: escalated rotation is not open", eng.open_items(None) == [], eng.open_items(None))
 
+    print("6b. restart in the middle of a rotation")
+    # a fresh engine (a restarted process) must find the half-done rotation and never start a new one on top
+    from halflife.cli import Runtime
+    sid5 = chaos.leak_chat(store)
+    rt2 = Runtime("scripted-restart")
+    src = await rt2.engine.call("read_source", {"source_id": sid5, "reason": "leak"})
+    ev5 = next(f["evidence_id"] for f in src["scanner_findings"] if f["kind"] == "live_leak")
+    await rt2.engine.call("prepare_rotation", {"credential": "orders-db", "evidence_id": ev5, "reason": "leak"})
+    await rt2.engine.call("roll_consumer", {"credential": "orders-db", "consumer": "storefront", "reason": "move"})
+    await rt2.engine.http.aclose()  # the process "dies" here: storefront on the new key, worker and cron on the old
+    rt3 = Runtime("scripted-restart")
+    found = await rt3.engine.recover()
+    db = [f for f in found if f["credential"] == "orders-db"]
+    check("restart finds the half-done rotation from the servers",
+          bool(db) and set(db[0]["on_old"]) == {"worker", "cron"}, found)
+    rt3.engine.policy.active.clear()  # pretend recovery was skipped: the guard alone must still protect services
+    sid6 = chaos.leak_chat(store)  # the new key leaks too, so the evidence itself is valid and current
+    src = await rt3.engine.call("read_source", {"source_id": sid6, "reason": "another leak"})
+    ev6 = next(f["evidence_id"] for f in src["scanner_findings"] if f["kind"] == "live_leak")
+    r = await rt3.engine.call("prepare_rotation", {"credential": "orders-db", "evidence_id": ev6, "reason": "x"})
+    check("a new rotation on top of a half-done one is refused (it would break worker and cron)",
+          r.get("blocked") == "order.rotation_in_progress_found", r)
+    await rt3.engine.recover()
+    for svc in ("worker", "cron"):
+        await rt3.engine.call("roll_consumer", {"credential": "orders-db", "consumer": svc, "reason": "resume"})
+    r = await rt3.engine.call("revoke", {"credential": "orders-db", "reason": "resume finished"})
+    check("the resumed rotation completes and the old key is proven dead",
+          r.get("revoked") is True and r.get("proved_dead") is True, r)
+    await rt3.engine.http.aclose()
+
     print("7. audit trail")
     ok, n, why = verify(log.path)
     check(f"hash chain verifies ({n} records)", ok, why)
