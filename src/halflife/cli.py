@@ -441,8 +441,6 @@ def replay(run_id: str) -> None:
 
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)  # status lines must show up even when output is piped
-    if hasattr(signal, "SIGPIPE"):
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `halflife replay … | head` ends quietly
     load_dotenv()
     p = argparse.ArgumentParser(prog="halflife", description="Leaked credential to revoked, unattended.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -535,4 +533,8 @@ def main() -> None:
     elif a.cmd == "run":
         asyncio.run(run_scenario(a.scenario, a.mode, reset=not a.no_reset))
     elif a.cmd == "replay":
+        # `halflife replay … | head` ends quietly. Only here: in a server (demo, watch) the default action would
+        # kill the process whenever a browser closes a connection in the middle of a response.
+        if hasattr(signal, "SIGPIPE"):
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
         replay(a.run_id)
