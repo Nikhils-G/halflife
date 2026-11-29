@@ -470,9 +470,9 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             await rt.engine._page_human(f"Halflife failed while handling {source_id or 'a resume'}: "
                                         f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
         budget.add(llm.cost_inr)
-        run = last_run(first)
-        rechecks.extend(recheck.planned(run))  # every key it revoked is tried again later
         try:
+            run = last_run(first)
+            rechecks.extend(recheck.planned(run))  # every key it revoked is tried again later
             record(run, visitor, order)
             if order:
                 orders.close(source_id)
