@@ -1,0 +1,28 @@
+/* Insights: four chart cards in a responsive grid. Marks from tokens; all text in the text inks; hairline grid. */
+
+.chartgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: var(--s6); align-items: start; }
+.chartcard > header { align-items: center; flex-wrap: wrap; row-gap: var(--s2); }
+.chartcard > header h2 { min-width: 0; white-space: normal; }
+.chartcard > header .btn { margin-left: auto; height: 26px; }
+.takeaway { margin: var(--s3) 0; color: var(--text-2); }
+.takeaway b { color: var(--text); font-weight: 600; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font: var(--fs-xs) var(--font); fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.chart text.strong { fill: var(--text-2); font-weight: 600; }
+.chart text.name { font-size: var(--fs-sm); fill: var(--text); font-variant-numeric: normal; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { stroke: var(--line-strong); stroke-width: 1; }
+.chart .ref { stroke: var(--text-3); stroke-width: 1; }
+.chart .median { stroke: var(--accent); stroke-width: 1.5; }
+.chart .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.chart .bar { fill: var(--accent); }
+.chart .sev-breach { fill: var(--critical); }
+.chart .sev-exposure { fill: var(--warning); }
+.chart .sev-none { fill: var(--neutral); }
+.chart .hit { fill: transparent; }
+.chart .m:hover :not(.hit), .chart .m:focus-within :not(.hit) { opacity: .75; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin-bottom: var(--s2); font-size: var(--fs-sm); }
+.chartcard .tablewrap { margin-top: var(--s3); }
+.chartcard .num-col { text-align: right; font-variant-numeric: tabular-nums; }
+.chartcard .empty { padding-left: 0; }
+.chartskel { display: block; height: 180px; margin-top: var(--s3); border-radius: var(--radius); }

@@ -1,0 +1,65 @@
+/* How it works: a vertical pipeline. A hairline rail joins the stages and a dot travels down it (not with reduced
+   motion). Each stage is one row: its node, its name and what it does, a live number, and where it leads. */
+
+.how-lede { max-width: var(--measure); color: var(--text-2); }
+.pipewrap { position: relative; }
+.pipeline { list-style: none; margin: 0; padding: 0; position: relative; }
+/* the rail runs from the first node to the last one; --rail-bottom is measured by the page (how.js) */
+.pipeline::before { content: ""; position: absolute; left: 19px; top: 36px; bottom: var(--rail-bottom, 36px); width: 2px; background: var(--line); }
+.pipewrap .pulse { position: absolute; left: 16px; top: 32px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash); z-index: 2; animation: flow 8s linear infinite; }
+@keyframes flow { 0% { top: 32px; opacity: 0; } 5% { opacity: 1; } 95% { opacity: 1; }
+  100% { top: calc(100% - var(--rail-bottom, 36px) - 4px); opacity: 0; } }
+
+.stage { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) 250px 150px; column-gap: var(--s4);
+  align-items: start; padding: var(--s4) var(--s2) var(--s4) 0; border-bottom: 1px solid var(--line); border-radius: var(--radius); }
+.stage:last-child { border-bottom: 0; }
+.stage:hover { background: var(--bg-subtle); }
+.stage:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stage .node { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  background: var(--bg); border: 1px solid var(--line-strong); color: var(--text-2);
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.stage .node .ic { width: 17px; height: 17px; }
+.stage:hover .node, .stage:focus-within .node { color: var(--accent); border-color: var(--accent); }
+.stage-name { display: flex; align-items: baseline; gap: var(--s2); margin-top: 2px; font-size: var(--fs-md); line-height: 22px;
+  font-weight: 600; letter-spacing: -.01em; }
+.stage-n { font: 500 var(--fs-xs) var(--mono); color: var(--text-3); }
+.stage-link { color: var(--text); text-decoration: none; }
+.stage-link:focus-visible { outline: none; } /* the whole stage shows the focus instead */
+.stage-link::after { content: ""; position: absolute; inset: 0; } /* the whole stage opens its page */
+.stage-what { margin-top: var(--s1); max-width: 64ch; color: var(--text-2); }
+.stage-figure { position: relative; z-index: 1; padding-top: 4px; } /* above the stage link, so a Try again stays usable */
+.figline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s2); }
+.figline b { font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -.02em; color: var(--text); }
+.figline > span { color: var(--text-2); font-size: var(--fs-sm); }
+.figline .status { font-size: var(--fs-sm); }
+.figslot .skel { display: block; width: 150px; height: 22px; }
+.figslot .failed { padding: 0; gap: var(--s1); font-size: var(--fs-sm); }
+.stage-go { display: inline-flex; align-items: center; gap: 2px; justify-self: end; padding-top: 7px; color: var(--text-3);
+  font-size: var(--fs-sm); white-space: nowrap; }
+.stage-go .ic { width: 14px; height: 14px; }
+.stage:hover .stage-go { color: var(--text); }
+
+.steps-row { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s3) 0; margin: var(--s3) 0 0;
+  padding: 0; list-style: none; }
+.mini { display: grid; grid-template-columns: auto 22px; row-gap: 3px; align-items: center; align-content: start; justify-items: start; }
+.mini-name { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--s2); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); background: var(--bg); font-size: var(--fs-sm); font-weight: 500; color: var(--text); white-space: nowrap; }
+.mini-name .ic { width: 13px; height: 13px; color: var(--text-3); }
+.mini-arrow { grid-column: 2; grid-row: 1; display: grid; place-items: center; color: var(--text-3); }
+.mini-arrow .ic { width: 13px; height: 13px; }
+.mini-note { grid-column: 1; grid-row: 2; max-width: 17ch; padding-left: 2px; font-size: var(--fs-xs); line-height: 14px; color: var(--text-3); }
+/* too narrow for one line (it would wrap with arrows dangling at line ends): one step per line, its note beside it */
+.steps-row { container-type: inline-size; }
+@container (max-width: 860px) {
+  .mini { flex: 1 0 100%; grid-template-columns: minmax(max-content, 150px) minmax(0, 1fr); column-gap: var(--s3); }
+  .mini-note { grid-column: 2; grid-row: 1; max-width: none; padding-left: 0; }
+  .mini-arrow { display: none; }
+}
+
+@media (max-width: 860px) {
+  .stage { grid-template-columns: 40px minmax(0, 1fr); row-gap: var(--s2); padding-right: 0; }
+  .stage-figure, .stage-go, .steps-row { grid-column: 2; }
+  .stage-go { justify-self: start; padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pipewrap .pulse { display: none; } }

@@ -14,6 +14,8 @@ import { activity } from './views/activity.js';
 import { connect as connectView } from './views/connect.js';
 import { incident } from './views/incident.js';
 import { history } from './views/history.js';
+import { how } from './views/how.js';
+import { insights } from './views/insights.js';
 import { incidents } from './views/incidents.js';
 import { keys } from './views/keys.js';
 import { overview, waitingCount } from './views/overview.js';
@@ -49,7 +51,7 @@ const ctx = { store, session: () => session, snapshot, questions, confirmStop };
 
 // ---------------------------------------------------------------- routes
 /** @type {Record<string, (ctx: Context, param: string) => View>} */
-const routes = { overview, activity, incidents, incident, history, keys, safety, connect: connectView };
+const routes = { overview, activity, incidents, incident, history, keys, safety, connect: connectView, insights, how };
 /** @type {View|null} */
 let view = null;
 let first = true;
