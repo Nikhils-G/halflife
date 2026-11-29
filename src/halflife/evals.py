@@ -455,10 +455,11 @@ SCENARIO_CHECKS = {
                                 and "redact_source" not in s["actions"] and "notify_owner" in s["actions"]
                                 and all(e["data"].get("ok") for e in _events(t, "soak.check")),
                                 "rotated on request with no downtime: proven dead, no incident, owner told"),
-    "decoy-trip": lambda s, t: ((_event(t, "decoy.tripped") or {}).get("data", {}).get("proved_dead") is True
+    "decoy-trip": lambda s, t: ((_event(t, "decoy.tripped") or {}).get("proved_dead") is True
                                 and (_event(t, "incident.filed") or {}).get("severity") == "breach"
                                 and not {"prepare_rotation", "roll_consumer", "revoke", "redact_source"} & set(s["actions"])
-                                and {"access_log", "notify_owner"} <= set(s["actions"]),
+                                and "notify_owner" in s["actions"]  # actions are the writes; access_log is a read
+                                and any(e["data"].get("tool") == "access_log" for e in _events(t, "tool.done")),
                                 "an intruder on a decoy cut off by code; the agent filed a breach and changed nothing"),
     "leak-ci": lambda s, t: (_has(t, "revoke", "proved_dead", True) and "redact_source" in s["actions"],
                              "revoked + proved dead + redacted"),

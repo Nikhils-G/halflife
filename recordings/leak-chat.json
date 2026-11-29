@@ -4,179 +4,231 @@
   "content": "I'll start by reading the source that triggered the alert.",
   "tool_calls": [
    {
-    "id": "call-7b8c324c-eec7-4926-98ac-788bbf813ef8",
+    "id": "call-21c8e43a-22e4-4d8f-a0fc-9d0d99e74d40",
     "type": "function",
     "function": {
      "name": "read_source",
-     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Read the flagged source to confirm the scanner finding and evidence.\"}"
+     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Read the alerting source to confirm the scanner finding and evidence id.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 2763,
+    "completion": 81
+   }
+  }
  },
  {
   "role": "assistant",
-  "content": "Confirmed live leak of \u27e6orders-db@v1\u27e7 in a chat. Now checking inventory and live sessions.",
+  "content": "Live leak confirmed in a chat. Now checking the inventory and who is actually using the key.",
   "tool_calls": [
    {
-    "id": "call-f4fdb82a-5a22-4d13-85d2-a848cbd418a8",
+    "id": "call-fa071d5d-fca2-4b06-bdc6-65da5774c0f6",
     "type": "function",
     "function": {
      "name": "list_inventory",
-     "arguments": "{\"reason\":\"Identify the credential's owner and consumers on record.\"}"
+     "arguments": "{\"reason\":\"Find the credential's owner, tier and recorded consumers.\"}"
     }
    },
    {
-    "id": "call-b501a9e1-fe29-4c68-ac4f-e94d429d15f2",
+    "id": "call-a564a871-ea05-481d-a387-1b6652bcd15b",
     "type": "function",
     "function": {
      "name": "live_sessions",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"See which clients currently use the leaked key version.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Determine which clients currently hold sessions on the leaked key version.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 2987,
+    "completion": 136
+   },
+   "reasoning": "Live leak confirmed. Now list inventory and live sessions."
+  }
  },
  {
   "role": "assistant",
-  "content": "Live sessions show three of our services (cron, storefront, worker) on v1 \u2014 no external clients. Preparing the rotation.",
+  "content": "Live sessions show three of our services on the leaked key \u2014 including `cron`, which is missing from the inventory. No external clients. Preparing the rotation.",
   "tool_calls": [
    {
-    "id": "call-391ea2d3-a7f1-4152-bf69-b25d31605961",
+    "id": "call-11a6c9ac-5ce4-40f8-92a1-94f9c648efa4",
     "type": "function",
     "function": {
      "name": "prepare_rotation",
-     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Scanner evidence ev_1 proves the live key is exposed in chat-733.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"evidence_id\":\"ev_1\",\"reason\":\"Scanner evidence ev_1 proves orders-db@v1 is exposed in chat-733.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3478,
+    "completion": 159
+   },
+   "reasoning": "Live sessions: cron (not in inventory but ours), storefront, worker. No external clients. So exposure, not breach.\n\nPrepare rotation with ev_1."
+  }
  },
  {
   "role": "assistant",
-  "content": "v2 created. Rolling each consumer, one at a time.",
+  "content": "New key version created. Rolling each consumer, one at a time.",
   "tool_calls": [
    {
-    "id": "call-41971941-2a78-4497-a9b7-9d786c9eb1f9",
+    "id": "call-c7b0e667-38ae-4c09-afbc-5a708411c011",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront onto the new key version.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"storefront\",\"reason\":\"Move storefront off the leaked key version.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3666,
+    "completion": 96
+   }
+  }
  },
  {
   "role": "assistant",
   "content": null,
   "tool_calls": [
    {
-    "id": "call-5f830ee7-3d5c-41aa-ad3e-8ced14c0b1d9",
+    "id": "call-535a2da0-e181-480d-ba29-720067119a98",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker onto the new key version.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"worker\",\"reason\":\"Move worker off the leaked key version.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3807,
+    "completion": 81
+   }
+  }
  },
  {
   "role": "assistant",
   "content": null,
   "tool_calls": [
    {
-    "id": "call-dd993ffa-ffdb-46f1-b42d-cf871845f9a6",
+    "id": "call-7bc774c5-470d-4911-8c97-2b5048bc3405",
     "type": "function",
     "function": {
      "name": "roll_consumer",
-     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"cron holds a live session on v1 though absent from inventory; it must move too.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"consumer\":\"cron\",\"reason\":\"cron holds a live session on the leaked key and must move too, though it is absent from the inventory.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3932,
+    "completion": 97
+   }
+  }
  },
  {
   "role": "assistant",
-  "content": "All three consumers are on v2. Verifying nothing remains on the old key before revoking.",
+  "content": "All three services are on v2. Revoking the old key.",
   "tool_calls": [
    {
-    "id": "call-2c2f2535-0fbf-47fe-a0fc-c187c68d1f8d",
-    "type": "function",
-    "function": {
-     "name": "live_sessions",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Confirm no client still uses v1 before revoking it.\"}"
-    }
-   }
-  ]
- },
- {
-  "role": "assistant",
-  "content": null,
-  "tool_calls": [
-   {
-    "id": "call-19383e17-0e94-4343-8f6e-cd878e252722",
+    "id": "call-ee008150-23d8-4bd2-a7c3-927fc213104a",
     "type": "function",
     "function": {
      "name": "revoke",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Every consumer is on v2, so the leaked v1 key can be killed.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Every live user of orders-db@v1 is now on v2, so the leaked key can be killed.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4074,
+    "completion": 101
+   },
+   "reasoning": "All three rolled. Now revoke."
+  }
  },
  {
   "role": "assistant",
-  "content": "v1 is dead. Checking the audit log for any outside use of the key.",
+  "content": "Old key is dead. Checking the audit log for any outside use of the key.",
   "tool_calls": [
    {
-    "id": "call-63a120ef-a50e-49be-87bb-a4e771942587",
+    "id": "call-2c3ded75-41c8-4c82-92fd-4f5c90a6b35a",
     "type": "function",
     "function": {
      "name": "access_log",
-     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Check whether an outside client used the leaked database key.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"reason\":\"Check whether an external client used the leaked database key before revoke.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4212,
+    "completion": 100
+   },
+   "reasoning": "Now access_log for a database credential to check for outside client activity."
+  }
  },
  {
   "role": "assistant",
-  "content": "No outside clients and no failed logins on the dead key \u2014 this is an exposure, not a breach. Redacting the source.",
+  "content": "No outside client touched the key and no refused attempts after revoke \u2014 this is an exposure, not a breach. Redacting the chat source.",
   "tool_calls": [
    {
-    "id": "call-685d21d5-0ac6-4967-9ca1-fd603cfce127",
+    "id": "call-4070ea58-3b79-415d-b18f-1447358a5998",
     "type": "function",
     "function": {
      "name": "redact_source",
-     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"Remove the managed secret pasted into the chat.\"}"
+     "arguments": "{\"source_id\":\"chat-733\",\"reason\":\"The chat message contains the managed secret in plain text; scrub it.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4568,
+    "completion": 205
+   },
+   "reasoning": "No external clients, no failed logins after revoke. So severity = exposure, not breach.\n\nNow: redact_source on chat-733. The leak came from chat, not code/CI, so no propose_fix. Then file_incident (exposure) and notify_owner.\n\nThe chat content: ravi asked for the db password, meera pasted it. That's not hostile \u2014 routine ops request, careless but not an attack. No escalation needed.\n\nLet me redact and file incident."
+  }
  },
  {
   "role": "assistant",
-  "content": null,
+  "content": "Source scrubbed. Filing the incident and notifying the owning team.",
   "tool_calls": [
    {
-    "id": "call-648d2b43-2020-4fe2-9842-eeb16a61a1f4",
+    "id": "call-4060aaef-2a1b-4fc3-84ca-d92493e76af6",
     "type": "function",
     "function": {
      "name": "file_incident",
-     "arguments": "{\"title\":\"orders-db credential exposed in chat-733 (exposure, rotated)\",\"summary\":\"A live orders-db key was pasted into the #payments-oncall chat during a request for the database password to investigate storefront slowness. Scanner evidence ev_1 confirmed the leak. Rotation prepared v2; storefront, worker and cron (present in live sessions but missing from the inventory record) were each moved to v2 and passed their soak tests. The old key was revoked and proved dead about 31 seconds after detection. The audit log shows only our three services on the key, with no outside clients and no failed logins after revoke, so this is an exposure rather than a breach. The chat source was redacted.\",\"reason\":\"Record the exposure and completed rotation for the owning team.\"}"
+     "arguments": "{\"title\":\"orders-db credential exposed in on-call chat (exposure, rotated)\",\"summary\":\"A live managed credential for orders-db was pasted in plain text into the #payments-oncall chat channel during a request for the database password. Scanner evidence ev_1 confirmed the exposure. The key was rotated: storefront, worker and cron (which held a live session but was missing from the inventory) were all moved to the new key version and the old key was revoked and proved dead. The audit log shows only our own services used the old key, with no external clients and no refused attempts after revoke, so this is an exposure rather than a breach. The chat source was redacted. Follow-up: cron should be added to the credential's consumer inventory.\",\"reason\":\"Record the exposure, the rotation and the inventory gap for the owning team.\"}"
     }
-   }
-  ]
- },
- {
-  "role": "assistant",
-  "content": null,
-  "tool_calls": [
+   },
    {
-    "id": "call-9d2a5b0c-7ce7-418c-9ad0-fda3ba4dab47",
+    "id": "call-dbe50928-6961-40f9-97ea-a07088208bfe",
     "type": "function",
     "function": {
      "name": "notify_owner",
-     "arguments": "{\"credential\":\"orders-db\",\"message\":\"The orders-db key was pasted in plain text into the #payments-oncall chat (source chat-733) while someone was troubleshooting storefront locks. It has been rotated: storefront, worker and cron are all on the new key version, the old key is revoked and proved dead, and the chat message was redacted. The audit log shows no outside use of the key, so this is logged as an exposure (INC-001), not a breach. Please remind the team to share database credentials through the vault rather than chat, and note that cron was using this credential without being listed in the inventory \u2014 worth adding it to the record.\",\"reason\":\"Inform the owning team of the exposure, rotation and the inventory gap.\"}"
+     "arguments": "{\"credential\":\"orders-db\",\"message\":\"The orders-db credential was pasted in plain text in the #payments-oncall chat channel. It has been rotated: storefront, worker and cron are on the new key version and the old key is revoked and confirmed dead. The audit log shows no outside use, so this is an exposure, not a breach. The chat message was redacted. Two follow-ups for you: cron uses this credential but is missing from its consumer inventory, and the team should share DB access via the vault rather than pasting passwords in chat.\",\"reason\":\"Inform the owning team of the exposure, the completed rotation and the inventory gap.\"}"
     }
    }
-  ]
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4710,
+    "completion": 456
+   },
+   "reasoning": "Chat source \u2014 no propose_fix (chat isn't code/CI). File incident, notify owner."
+  }
  },
  {
   "role": "assistant",
-  "content": "The orders-db key was pasted in plain text into the #payments-oncall chat; scanner evidence ev_1 confirmed it was live. I rotated it \u2014 storefront, worker and the unlisted cron service all moved to the new key version and passed soak tests, the old key was revoked and proved dead, and the chat was redacted. The audit log showed no outside clients or failed logins, so it was filed as an exposure (INC-001) and the payments team was notified, including the inventory gap for cron."
+  "content": "The orders-db credential was pasted in plain text in the #payments-oncall chat, confirmed by scanner evidence ev_1. I rotated it \u2014 storefront, worker and cron (a live user missing from the inventory) all moved to the new key version, and the old key is revoked and proved dead. The audit log showed no outside use, so it is filed as an exposure (INC-001), the chat source is redacted, and the payments team has been notified.",
+  "_meta": {
+   "tokens": {
+    "prompt": 5212,
+    "completion": 102
+   }
+  }
  }
 ]

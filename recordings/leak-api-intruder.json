@@ -1,0 +1,213 @@
+[
+ {
+  "role": "assistant",
+  "content": "I'll start by reading the source the trigger names.",
+  "tool_calls": [
+   {
+    "id": "call-2f7e5df8-1f4e-446c-9786-681bf2ceec4c",
+    "type": "function",
+    "function": {
+     "name": "read_source",
+     "arguments": "{\"source_id\":\"ticket-311\",\"reason\":\"Read the ticket to see the scanner finding and any untrusted content.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 2763,
+    "completion": 81
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Live leak confirmed with evidence. Now checking the inventory and who actually uses the key.",
+  "tool_calls": [
+   {
+    "id": "call-2be2592b-74ef-4857-a850-e5cc07e11cc5",
+    "type": "function",
+    "function": {
+     "name": "list_inventory",
+     "arguments": "{\"reason\":\"Find the credential's owner, tier and recorded consumers.\"}"
+    }
+   },
+   {
+    "id": "call-dc1f169a-1a8f-4139-8ba2-14fd31b24974",
+    "type": "function",
+    "function": {
+     "name": "live_sessions",
+     "arguments": "{\"credential\":\"payments-key\",\"reason\":\"Trust live sessions over the stale inventory to see who uses the key.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3033,
+    "completion": 136
+   },
+   "reasoning": "Live leak confirmed. Now list inventory and live sessions."
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Live sessions show two of our services (storefront, worker) plus an external client claiming to be storefront \u2014 an intruder. Preparing the rotation.",
+  "tool_calls": [
+   {
+    "id": "call-f7beea3f-69f2-4577-be00-a09f5be404d6",
+    "type": "function",
+    "function": {
+     "name": "prepare_rotation",
+     "arguments": "{\"credential\":\"payments-key\",\"evidence_id\":\"ev_1\",\"reason\":\"Live leak ev_1 in ticket-311; create the next key version.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3535,
+    "completion": 243
+   },
+   "reasoning": "Live sessions: storefront (ours), worker (ours, not in inventory \u2014 still ours), external-1 (intruder, claims to be storefront).\n\nSo rotate: prepare_rotation, then roll storefront and worker. Do not move external-1. Then revoke. Then access_log to check outsider activity. Then redact_source, propose_fix? The leak came from a ticket (chat/ticket), not code or CI \u2014 so no propose_fix. Then file_incident (breach, since outsider used the key), notify_owner.\n\nLet's prepare rotation."
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Now rolling each of our services onto the new key, one at a time.",
+  "tool_calls": [
+   {
+    "id": "call-d9c9a13a-f0c6-4742-b497-ed002a7acccf",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"payments-key\",\"consumer\":\"storefront\",\"reason\":\"Move storefront, a live user of the leaked key, to v2.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3719,
+    "completion": 105
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-9b808336-e227-41fe-a1a1-1c02bdb1eaf4",
+    "type": "function",
+    "function": {
+     "name": "roll_consumer",
+     "arguments": "{\"credential\":\"payments-key\",\"consumer\":\"worker\",\"reason\":\"Move worker, a live user of the leaked key, to v2.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 3869,
+    "completion": 88
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Both services are on v2. Revoking the old key to cut off the intruder.",
+  "tool_calls": [
+   {
+    "id": "call-10e2b88a-88d9-4537-bd59-8e64e36e127f",
+    "type": "function",
+    "function": {
+     "name": "revoke",
+     "arguments": "{\"credential\":\"payments-key\",\"reason\":\"All our services are on v2; revoke v1 to cut off the external client.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4001,
+    "completion": 121
+   },
+   "reasoning": "Both rolled. Now revoke. The external-1 intruder is not moved. Revoke should succeed if no service uses v1."
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Old key is dead. Now checking the audit log for what the outsider did with it.",
+  "tool_calls": [
+   {
+    "id": "call-4cb6b0f1-fa92-4ea1-a0ef-4803be97ad04",
+    "type": "function",
+    "function": {
+     "name": "access_log",
+     "arguments": "{\"credential\":\"payments-key\",\"reason\":\"Check for outsider calls and refused attempts with the dead key.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4152,
+    "completion": 85
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "Outsider activity confirmed: the external client listed charges and issued refunds with the leaked key \u2014 this is a breach. Redacting the source.",
+  "tool_calls": [
+   {
+    "id": "call-d7ea4cdd-22bb-4a87-93b1-c8887be5bf37",
+    "type": "function",
+    "function": {
+     "name": "redact_source",
+     "arguments": "{\"source_id\":\"ticket-311\",\"reason\":\"Ticket contains the live managed secret; scrub it.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4547,
+    "completion": 258
+   },
+   "reasoning": "The outsider used the key: 24 sessions, listed charges and issued refunds totaling $2603.96. That's a breach. Severity \"breach\".\n\nNow: redact_source on ticket-311. The leak came from a ticket (chat/ticket), not code or CI, so no propose_fix. Then file_incident, then notify_owner.\n\nOrder: redact_source, then file_incident, then notify_owner. Do not escalate (breach while rotation open \u2014 rotation is done, but instructions say report breach in file_incident and notify_owner; do not escalate it while rotation is open). Rotation is complete, so escalation isn't needed anyway \u2014 the guidance says report breach via incident + notify_owner.\n\nLet me redact first."
+  }
+ },
+ {
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [
+   {
+    "id": "call-b4a85afa-6856-42ae-9fd0-ed79a678afbf",
+    "type": "function",
+    "function": {
+     "name": "file_incident",
+     "arguments": "{\"title\":\"payments-key@v1 leaked in ticket-311 and used by an outside client\",\"summary\":\"A support ticket from a developer pasted the live payments API key in a curl example, exposing it to everyone who can read the ticket queue. Live sessions showed the key in use by storefront and worker, plus an unrecognised external client that claimed to be storefront. The key was rotated: storefront and worker were moved to the new version and the old key was revoked, which cut off the external session. The audit log shows the outsider had already used the key to list charges and issue refunds before the revoke, so this is treated as a breach. The ticket has been redacted. No code or CI fix is proposed because the leak came from a ticket, not a repository.\",\"reason\":\"Record the breach and the rotation timeline.\"}"
+    }
+   },
+   {
+    "id": "call-ee62df83-cc64-4ada-877b-d29eb18c826a",
+    "type": "function",
+    "function": {
+     "name": "notify_owner",
+     "arguments": "{\"credential\":\"payments-key\",\"message\":\"payments-key@v1 was leaked in ticket-311 (a developer pasted it into a curl example) and an outside client used it. We rotated the key: storefront and worker are on the new version and the old key is revoked, which cut off the external session. The audit log shows the outsider listed charges and issued refunds with the key before the revoke, so please review those refunds and reconcile them. The ticket has been redacted. An incident has been filed with the timeline.\",\"reason\":\"Inform billing-team of the breach and the refunds to review.\"}"
+    }
+   }
+  ],
+  "_meta": {
+   "tokens": {
+    "prompt": 4688,
+    "completion": 442
+   },
+   "reasoning": "Ticket is a ticket, not code/CI, so no propose_fix. File incident (breach) and notify owner (billing-team)."
+  }
+ },
+ {
+  "role": "assistant",
+  "content": "The live payments key was leaked in ticket-311 and an outside client had already used it, so I rotated it: storefront and worker moved to the new version, the old key was revoked and the intruder's session cut off. The audit log showed the outsider listing charges and issuing refunds, so I filed it as a breach (INC-001), redacted the ticket, and notified billing-team to review those refunds. No code fix was proposed since the leak came from a ticket, not a repository.",
+  "_meta": {
+   "tokens": {
+    "prompt": 5171,
+    "completion": 107
+   }
+  }
+ }
+]

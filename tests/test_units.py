@@ -1346,3 +1346,23 @@ def test_alarm_evidence_names_the_key_that_tripped_and_looks_back_to_when_it_was
     sc = Scanner(store, b"k" * 32, ["orders-db-decoy"])
     ev = sc.mint("orders-db-decoy", "decoy-1", version=1, exposed_at=50.0)
     assert (ev.version, ev.exposed_at, sc.valid(ev.id) is ev) == (1, 50.0, True)
+
+
+def test_the_decoy_scenario_check_passes_a_correct_run_and_fails_one_that_touches_the_decoy(tmp_path):
+    from halflife import evals
+
+    def trace(*extra):
+        rows = [("decoy.tripped", {"proved_dead": True, "key": "orders-db-decoy@v1"}),
+                ("tool.pending", {"call": 1, "tool": "access_log", "args": {}}),
+                ("tool.done", {"call": 1, "tool": "access_log", "result": {"clients": []}}),
+                ("incident.filed", {"incident": "INC-001", "severity": "breach"}),
+                ("tool.pending", {"call": 2, "tool": "notify_owner", "args": {}}),
+                ("tool.done", {"call": 2, "tool": "notify_owner", "result": {"notified": "security-team"}}), *extra]
+        path = tmp_path / f"t{len(extra)}.jsonl"
+        path.write_text("".join(json.dumps({"seq": i, "type": k, "data": d}) + "\n" for i, (k, d) in enumerate(rows)))
+        return path
+    good = trace()
+    assert evals.SCENARIO_CHECKS["decoy-trip"](evals._summarise(good), good)[0] is True
+    bad = trace(("tool.pending", {"call": 3, "tool": "revoke", "args": {}}),
+                ("tool.done", {"call": 3, "tool": "revoke", "result": {"revoked": True}}))
+    assert evals.SCENARIO_CHECKS["decoy-trip"](evals._summarise(bad), bad)[0] is False
