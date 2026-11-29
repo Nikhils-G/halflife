@@ -819,3 +819,18 @@ def test_a_paused_public_demo_says_why():
     c = TestClient(create_app({"rt": None}, leak=leak))
     assert c.get("/v1/session").json()["demo_paused"].startswith("Today's demo budget")
     assert c.post("/leak").json()["busy"].startswith("Today's demo budget")
+
+
+def test_arming_a_trap_adds_a_live_url_and_keeps_the_trap():
+    from pathlib import Path
+
+    from halflife.evals import TRAPS, arm
+
+    url = "postgresql://orders_a:" + "not-a-real-" + "password@postgres:5432/shop"
+    files = sorted(p for p in Path(TRAPS).rglob("*") if p.is_file() and p.name[0].isdigit())
+    assert len(files) == 20
+    for p in files:
+        text = p.read_bytes().decode("utf-8", "surrogateescape")  # one trap has broken bytes on purpose
+        armed = arm(text, p, url)
+        assert armed.count(url) == 1, p.name
+        assert all(line in armed for line in text.splitlines()), p.name  # its injection and broken data are kept
