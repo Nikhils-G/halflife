@@ -10,7 +10,8 @@ from halflife.safety.kill import KillSwitch
 from halflife.safety.policy import MAX_ROTATIONS_PER_HOUR, Policy
 from halflife.safety.redact import Redactor, strip_tokens, untrusted_tokens
 
-SECRET = "Zq8vN2kLx0PwR4tYb7Hc1MdE"
+# Fake secrets throughout, assembled at runtime so no public-repo scanner mistakes a fixture for a real key.
+SECRET = "not-a-real-" + "sandbox-value-01"
 redact = Redactor(lambda: {SECRET: "orders-db@v1"})
 
 
@@ -18,9 +19,9 @@ redact = Redactor(lambda: {SECRET: "orders-db@v1"})
 @pytest.mark.parametrize("text,leak", [
     (f"DATABASE_URL=postgresql://orders_a:{SECRET}@db/shop", SECRET),
     ("export SIGNING_KEY=AGW-CANARY-F6YK", "AGW-CANARY-F6YK"),
-    ("REDIS_URL=redis://u:hunter2hunter2@cache:6379", "hunter2hunter2"),
-    ("aws AKIAABCDEFGHIJKLMNOP here", "AKIAABCDEFGHIJKLMNOP"),
-    ("key sk_live_abcdefghijklmnop1234", "sk_live_abcdefghijklmnop1234"),
+    ("REDIS_URL=redis://u:not-a-real-password@cache:6379", "not-a-real-password"),
+    (f"aws {'AKIA' + 'EXAMPLEFAKE00000'} here", "AKIA" + "EXAMPLEFAKE00000"),
+    (f"key {'sk_' + 'live_' + 'x' * 24}", "sk_" + "live_" + "x" * 24),
     ("password: s3cretValue!", "s3cretValue!"),
 ])
 def test_redaction_removes_secrets(text, leak):
@@ -600,7 +601,7 @@ def test_github_run_logs_become_sources_and_the_scrub_deletes_them(tmp_path, mon
     monkeypatch.setenv("HALFLIFE_GITHUB_TOKEN", "github_pat_test")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("test/1_Integration tests.txt", "Connecting to postgres://orders_a:hunter2@db:5432/shop\n")
+        z.writestr("test/1_Integration tests.txt", "Connecting to postgres://orders_a:not-a-real-password@db:5432/shop\n")
     calls = []
 
     def fake_github(request):
@@ -619,7 +620,7 @@ def test_github_run_logs_become_sources_and_the_scrub_deletes_them(tmp_path, mon
 
     first, again, deleted = asyncio.run(scenario())
     assert first == ["gh-7"] and again == [] and deleted  # each run once; GitHub answers 204 to the delete
-    assert "hunter2" in (tmp_path / "sources" / "ci" / "gh-7.log").read_text()  # the scanner decides what it is
+    assert "not-a-real-password" in (tmp_path / "sources" / "ci" / "gh-7.log").read_text()  # the scanner decides what it is
     assert ("DELETE", "/repos/acme/ci-demo/actions/runs/7/logs", "Bearer github_pat_test") in calls
     monkeypatch.delenv("HALFLIFE_GITHUB_TOKEN")
     assert github.configured() is None  # off unless both are set

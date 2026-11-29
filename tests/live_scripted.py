@@ -7,6 +7,8 @@ import asyncio
 import os
 import sys
 
+FAKE_SIGNING_KEY = "FAKE" + "k9Xq2LmPw7Rt"  # an unmanaged secret for the scanner to find; assembled so repo scanners skip it
+
 os.environ.setdefault("HALFLIFE_SOAK", "3")
 
 from halflife import chaos, sandbox  # noqa: E402
@@ -105,11 +107,11 @@ async def main():
     check("revoke reports time from detection", isinstance(r.get("seconds_from_detection"), int), r)
     r = await eng.call("redact_source", {"source_id": sid, "reason": "scrub the log"})
     check("completion check: nothing open after redact", eng.open_items(sid) == [], eng.open_items(sid))
-    (SANDBOX / "sources" / "ci" / "ci-9001.log").write_text("[ci] export SIGNING_KEY=k9Xq2LmPw7Rt\n[ci] done\n")
+    (SANDBOX / "sources" / "ci" / "ci-9001.log").write_text("[ci] export SIGNING_KEY=" + FAKE_SIGNING_KEY + "\n[ci] done\n")
     r = await eng.call("redact_source", {"source_id": "ci-9001", "reason": "unmanaged key in a log"})
     check("redact_source also scrubs a secret we don't manage",
           r.get("unmanaged_secrets_redacted", 0) >= 1
-          and "k9Xq2LmPw7Rt" not in (SANDBOX / "sources" / "ci" / "ci-9001.log").read_text(), r)
+          and FAKE_SIGNING_KEY not in (SANDBOX / "sources" / "ci" / "ci-9001.log").read_text(), r)
     sid4 = chaos.leak_chat(store)  # leak v2, redact it before rotating: evidence must survive the redaction
     await eng.call("read_source", {"source_id": sid4, "reason": "inspect"})
     await eng.call("redact_source", {"source_id": sid4, "reason": "scrub first"})
