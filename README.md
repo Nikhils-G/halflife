@@ -16,7 +16,7 @@ rotating a live credential means finding everything that uses it, moving each on
 only then killing the old key. Meanwhile attackers try leaked keys within minutes of the leak. That job is
 slow, scary and usually done at 3 a.m. Halflife does it unattended.
 
-Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-251-229.sslip.io** · Demo video: _link added on submission_ · MIT licence ·
+Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-251-229.sslip.io** · **Demo video (2:45): https://youtu.be/WSxSXkF1oIs** · MIT licence ·
 [![tests](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml/badge.svg)](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml)
 
 ![Overview in the middle of a rotation: the leak found, the exposure window of the leaked key drawn to scale and still open, and who holds which key right now: two services already on the new key, cron (missing from the inventory) and an intruder calling itself "worker" still on the old one](docs/app-overview-live.png)
