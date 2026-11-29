@@ -104,4 +104,6 @@ test('a decoy trip is one story: code cuts the intruder off, then the agent inve
   const g = m.groups[m.groups.length - 1];
   assert.deepEqual(g.rows.map((r) => r.tone), ['critical', 'good']);
   assert.match(g.rows[1].text, /Code disabled it 4 s after the first login.*Fresh bait orders-db-decoy@v2 planted/);
+  reduce(m, ev('run.finish', { summary: 'Breach filed, owner told; nothing rotated.' }));
+  assert.equal(m.headline.title, 'Intruder cut off by a decoy'); // not "Nothing to rotate": code already cut it off
 });

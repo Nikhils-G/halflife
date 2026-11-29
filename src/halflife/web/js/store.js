@@ -224,7 +224,9 @@ export function reduce(m, e) {
       const fixed = g?.steps.includes('revoked');
       const asked = g?.rows.some((r) => r.icon === 'phone');
       if (!fixed && !asked) {
-        m.headline = String(g?.source || '').startsWith('order-')
+        m.headline = String(g?.source || '').startsWith('decoy-') // code already cut the intruder off before the agent ran
+          ? { tone: 'good', icon: 'check', title: 'Intruder cut off by a decoy', sub: 'Code disabled the key and planted fresh bait before any model was asked. The agent filed the breach and told the owner.' }
+          : String(g?.source || '').startsWith('order-')
           ? { tone: 'warning', icon: 'pause', title: 'Rotation not done', sub: 'A safety rule held it back, and the current key still works. Open Activity to see why.' }
           : g?.steps.includes('found')
           ? { tone: 'warning', icon: 'pause', title: 'Leak not fixed yet', sub: 'The key still works: a safety rule held the rotation back. Open Activity to see why.' }
