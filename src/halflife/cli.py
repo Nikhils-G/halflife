@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, github, incidents, sandbox
+from . import chaos, github, incidents, ledger, sandbox
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -312,7 +312,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             return {"busy": "The agent is still on the last incident. Watch it under Activity, then leak another."}
         kind = random.choice(PUBLIC_INCIDENTS + (["leak-github"] if github.configured() else []))
         CHAOS[kind](rt.store)
-        busy["at"] = time.time()
+        busy["at"] = busy["visitor_at"] = time.time()
         return {"injected": kind}
     leak.busy = is_busy
     leak.paused = paused
@@ -368,10 +368,24 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
           f"  Try `uv run halflife chaos leak-chat` in another terminal.  Ctrl+C or STOP to end.\n")
     rt.log.emit("watch.start", interval=interval, mode=mode)
     recovered = await rt.engine.recover()  # rotations left half-done are rebuilt from the servers, then resumed
+    ledger.start(RUNS)  # the first start opens the since-launch ledger and reads back older watcher logs
+
+    def record(first: int, visitor: bool) -> None:
+        """Every incident this run filed goes into the since-launch ledger, with the records that show how."""
+        records = [r for r in map(json.loads, rt.log.path.read_text().splitlines()) if r["seq"] >= first - 1]
+        run = incidents.runs(records)[-1] if records else []
+        for e in run:
+            if e["type"] == "incident.filed":
+                found = SANDBOX / "tracker" / f"{e['data']['incident']}.json"
+                inc = json.loads(found.read_text()) if found.exists() else {"id": e["data"]["incident"], **e["data"]}
+                inc.setdefault("filed_at", e["ts"])
+                ledger.add(inc, run, "visitor" if visitor else ("scheduled" if public else "operator"))
 
     async def handle(message: str, source_id: str | None, kind: str | None) -> None:
         rt.engine.blocks, rt.engine.redacted = [], set()
         busy["handling"], busy["at"] = True, 0.0
+        first = rt.log.seq  # the trigger, emitted just before this
+        visitor = bool(source_id) and time.time() - busy.get("visitor_at", 0.0) < 180  # within 3 min of a Leak press
         llm = LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log)
         try:
             await run_agent(rt.engine, llm, message, rt.log, source_id)
@@ -383,6 +397,10 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             await rt.engine._page_human(f"Halflife failed while handling {source_id or 'a resume'}: "
                                         f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
         budget.add(llm.cost_inr)
+        try:
+            record(first, visitor)
+        except Exception as e:  # the ledger records the work; it is never a reason to stop doing it
+            rt.log.emit("ledger.error", error=f"{type(e).__name__}: {e}"[:200])
         for sid in rt.engine.redacted:  # our own redaction is not a new incident
             for p in sources.glob(f"*/{sid}.*"):
                 seen[p] = p.stat().st_mtime

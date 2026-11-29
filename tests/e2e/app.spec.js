@@ -41,7 +41,7 @@ function problems(page) {
 const PAGES = /** @type {const} */ ([
   ['#/', 'Overview', 'Recent incidents'], ['#/activity', 'Activity', 'Newest alert first'], ['#/incidents', 'Incidents', 'What happened'],
   ['#/incidents/INC-001', 'INC-001', 'Remediation proof'], ['#/keys', 'Keys', 'orders-db'], ['#/safety', 'Safety', 'Rules enforced in code'],
-  ['#/connect', 'Connect', 'Alerts out: Slack or Discord'],
+  ['#/connect', 'Connect', 'Alerts out: Slack or Discord'], ['#/history', 'History', 'Every incident since launch'],
 ]);
 
 for (const width of [1280, 320]) {
@@ -63,7 +63,7 @@ for (const width of [1280, 320]) {
 
 test('no button drops a person onto raw machine output', async ({ page }) => {
   await mock(page);
-  for (const hash of ['#/', '#/activity', '#/incidents', '#/incidents/INC-001', '#/keys', '#/safety', '#/connect']) {
+  for (const hash of ['#/', '#/activity', '#/incidents', '#/incidents/INC-001', '#/history', '#/keys', '#/safety', '#/connect']) {
     await page.goto('/?snapshot' + hash);
     await expect(page.locator('#main').locator('.section, .row').first()).toBeVisible();
     await page.waitForTimeout(300);
@@ -84,6 +84,17 @@ test('the incident page shows the run counted from the audit log', async ({ page
   await expect(score).toContainText('Run without a human');
   await expect(score).toContainText('human touches');
   await expect(score).toContainText('12');
+});
+
+test('the since-launch ledger shows on Overview and History', async ({ page }) => {
+  await mock(page);
+  await page.goto('/?snapshot#/');
+  await expect(page.locator('.since')).toContainText('Running unattended since');
+  await expect(page.locator('.since')).toContainText('1 key revoked and proven dead');
+  await page.getByRole('link', { name: 'History', exact: true }).first().click();
+  await expect(page.locator('#title')).toHaveText('History');
+  await expect(page.locator('li.row.ledger')).toHaveCount(2);
+  await expect(page.locator('li.row.ledger').first()).toContainText('Visitor');
 });
 
 test('an unknown address says so and offers a way back', async ({ page }) => {

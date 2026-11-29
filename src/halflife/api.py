@@ -29,6 +29,7 @@ from . import sandbox
 from .events import RUNS, verify
 from .incidents import RUN_END, scorecard
 from .ingest import from_report
+from .ledger import entries as ledger_entries, summary as ledger_summary
 from .safety.policy import RULES
 from .secret_store import SANDBOX
 
@@ -342,6 +343,46 @@ def _authorize(request: Request, body: bytes, public: bool, token_only: bool) ->
     raise HTTPException(401, "missing or invalid credentials")
 
 
+class LedgerEntry(BaseModel):
+    n: int = Field(description="Position in the ledger (the record's sequence number).", examples=[12])
+    at: float | None = Field(description="When the incident was filed (Unix seconds).")
+    trigger: str = Field(description="`visitor` (handled within 3 minutes of a Leak a key press on the public demo), "
+                                     "`scheduled`, `operator`, or `before the ledger` (read back from older logs).")
+    incident: str | None = Field(description="The incident id in its sandbox at the time (ids restart after a reset).")
+    source: str | None
+    severity: str | None
+    credential: str | None
+    seconds_to_revoke: float | None
+    proved_dead: bool | None
+    policy_blocks: int
+    human_touches: int
+    cost_inr: float
+    trace: bool = Field(description="Its audit records are still kept (the newest 300 are).")
+
+
+class LedgerSummary(BaseModel):
+    since: float | None = Field(description="The earliest incident or the ledger's opening, whichever is first.")
+    incidents: int
+    keys_revoked_and_proven_dead: int
+    median_seconds_to_revoke: float | None
+    policy_blocks: int
+    human_touches: int
+    spend_inr: float
+    last_at: float | None
+    by_trigger: dict[str, int]
+    chain_ok: bool = Field(description="Every ledger record hashes the one before it.")
+    chain_detail: str
+
+
+class Ledger(BaseModel):
+    summary: LedgerSummary
+    incidents: list[LedgerEntry]
+
+
+LEDGER_FIELDS = ("trigger", "incident", "source", "severity", "credential", "seconds_to_revoke", "proved_dead",
+                 "policy_blocks", "human_touches", "cost_inr")
+
+
 def _incident_events(d: dict) -> list[dict]:
     """The audit records of the run that handled an incident: from its alert to the end of the run."""
     records, start = _records(RUNS / f"{d.get('run')}.jsonl"), d.get("seq_start") or 1
@@ -459,6 +500,27 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
         return "\n".join(json.dumps(e, sort_keys=True) for e in _incident_events(json.loads(path.read_text()))) + "\n"
+
+    @api.get("/ledger", response_model=Ledger, tags=["Incidents"], summary="Every incident since launch")
+    async def ledger(limit: int = 50, before: int | None = None) -> dict:
+        """Every incident the watcher finished since it was first started, newest first, kept across sandbox resets
+        in a hash-chained ledger, with totals. `before` pages back (a ledger position), `limit` 1 to 500."""
+        root = SANDBOX / "ledger"
+        records = ledger_entries(root)
+        closed = [r for r in records if r["type"] == "incident.closed" and (before is None or r["seq"] < before)]
+        rows = [{"n": r["seq"], "at": r["data"].get("filed_at"), **{k: r["data"].get(k) for k in LEDGER_FIELDS},
+                 "trace": (root / "traces" / str(r["data"].get("trace"))).exists()}
+                for r in reversed(closed)][:max(1, min(limit, 500))]
+        return {"summary": ledger_summary(records, root), "incidents": rows}
+
+    @api.get("/ledger/{n}/trace", response_class=PlainTextResponse, tags=["Incidents"],
+             summary="A past incident's audit records", responses={404: {"description": "Not kept (only the newest 300 are)"}})
+    async def ledger_trace(n: int) -> str:
+        """The audit records of the run that handled ledger entry `n`, one JSON object per line."""
+        found = sorted((SANDBOX / "ledger" / "traces").glob(f"{n:05d}-*.jsonl"))
+        if not found:
+            raise HTTPException(404, "not kept: only the newest 300 traces are")
+        return found[0].read_text()
 
     @api.get("/services", response_model=list[Service], tags=["Credentials"], summary="Who holds which key")
     async def services() -> list[dict]:

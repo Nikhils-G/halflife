@@ -80,6 +80,8 @@ export const api = {
   incidents: (q = {}, s) => get('/v1/incidents' + query(q), s),
   /** @type {(id: string, s?: S) => Promise<import('./types.js').Incident>} */
   incident: (id, s) => get('/v1/incidents/' + encodeURIComponent(id), s),
+  /** @type {(q?: {limit?: number, before?: number}, s?: S) => Promise<import('./types.js').Ledger>} */
+  ledger: (q = {}, s) => get('/v1/ledger' + query(q), s),
   /** @type {(s?: S) => Promise<import('./types.js').Service[]>} */
   services: (s) => get('/v1/services', s),
   /** @type {(s?: S) => Promise<import('./types.js').Credential[]>} */

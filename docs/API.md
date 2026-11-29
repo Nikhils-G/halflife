@@ -66,6 +66,8 @@ curl http://127.0.0.1:8808/v1/services                  # who holds which key ri
 curl http://127.0.0.1:8808/v1/policy                    # every rule enforced in code, and how often it fired
 curl http://127.0.0.1:8808/v1/audit                     # recompute the audit hash chain: {"ok": true, "records": 248, ...}
 curl http://127.0.0.1:8808/v1/incidents/INC-001/trace   # that incident's audit records, one JSON object per line
+curl http://127.0.0.1:8808/v1/ledger                    # every incident since launch, kept across sandbox resets, with totals
+curl http://127.0.0.1:8808/v1/ledger/12/trace           # a past incident's audit records (the newest 300 are kept)
 curl "http://127.0.0.1:8808/v1/events?after=120"        # audit events after a sequence number (or ?before=, ?limit=)
 curl -N http://127.0.0.1:8808/stream                    # every audit event, live (server-sent events)
 ```

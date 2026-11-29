@@ -90,6 +90,7 @@ is the same app. Everything in it is built on the [HTTP API](docs/API.md).
 | --- | --- |
 | **Overview** | For whoever is on call: is something wrong, does it need me. The state in one line, the exposure window of the leaked key, the questions waiting for a human with an answer box, recent incidents, who holds which key |
 | **Activity** | Every action as it happens, grouped under the alert that started it, in plain English with the agent's stated reason; the audit record of any line opens beside it |
+| **History** | Every incident since the watcher was launched, kept across sandbox resets in a hash-chained ledger: who started it (a visitor, the schedule, an operator), the outcome, the cost and its audit records to download. Overview shows the same totals in one line |
 | **Incidents** | Every incident, filtered by severity; each has its own page with the exposure window, the remediation proof, who used the key, the timeline and the audit chain check |
 | **Keys** | Each managed credential's key versions (current, old but still valid, revoked) and which service is on which |
 | **Safety** | The four controls with their live state (monitoring, kill switch, human approval, audit chain) and every rule enforced in code with how often it refused |

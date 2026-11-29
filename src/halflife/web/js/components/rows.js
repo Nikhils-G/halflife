@@ -1,9 +1,25 @@
 // Rows shared by several screens: an incident in a list, and who holds which key.
 
 import { h, icon, status } from '../dom.js';
-import { secs, when } from '../format.js';
+import { ago, money, plural, secs, when } from '../format.js';
 
 /** @typedef {import('../types.js').IncidentSummary} IncidentSummary */
+
+const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** One line: everything the watcher did since it was launched, from the ledger. @param {import('../types.js').LedgerSummary} s */
+export function sinceLine(s) {
+  /** @param {number} n @param {string} one @param {string} [many] */
+  const fig = (n, one, many) => h('span', null, h('b', { text: plural(n, one, many).split(' ')[0] }), ' ' + plural(n, one, many).split(' ').slice(1).join(' '));
+  return h('p', { class: 'since' }, icon('clock'),
+    h('span', null, 'Running unattended since ', h('b', { text: s.since ? stamp.format(s.since * 1000) : '–' })),
+    fig(s.incidents, 'incident'), fig(s.keys_revoked_and_proven_dead, 'key revoked and proven dead', 'keys revoked and proven dead'),
+    s.median_seconds_to_revoke != null && h('span', null, 'median ', h('b', { text: secs(Math.round(s.median_seconds_to_revoke)) }), ' to revoke'),
+    fig(s.policy_blocks, 'policy block'), fig(s.human_touches, 'human touch', 'human touches'),
+    h('span', null, h('b', { text: money(s.spend_inr) }), ' spent'),
+    s.last_at != null && h('span', null, 'last incident ', h('b', { text: ago(s.last_at) })),
+    !s.chain_ok && status('critical', 'x', 'ledger chain broken'));
+}
 
 /** The status line that opens Overview and Activity. @param {import('../types.js').Headline} hl */
 export function headlineNode(hl) {

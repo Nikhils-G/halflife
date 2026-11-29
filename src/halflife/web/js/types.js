@@ -14,6 +14,13 @@
  * @typedef {{client: string, claims_to_be?: string|null, sessions?: number, statements?: Record<string, number>,
  *   failed_logins_after_revoke?: number, cut_by_revoke?: boolean}} Outsider
  * @typedef {{at: string, ts?: number, what: string}} TimelineEntry
+ * @typedef {{n: number, at: number|null, trigger: string, incident: string|null, source: string|null, severity: string|null,
+ *   credential: string|null, seconds_to_revoke: number|null, proved_dead: boolean|null, policy_blocks: number,
+ *   human_touches: number, cost_inr: number, trace: boolean}} LedgerEntry
+ * @typedef {{since: number|null, incidents: number, keys_revoked_and_proven_dead: number, median_seconds_to_revoke: number|null,
+ *   policy_blocks: number, human_touches: number, spend_inr: number, last_at: number|null, by_trigger: Record<string, number>,
+ *   chain_ok: boolean, chain_detail: string}} LedgerSummary
+ * @typedef {{summary: LedgerSummary, incidents: LedgerEntry[]}} Ledger
  * @typedef {{human_touches: number, actions: number, model_decisions: number, retries: number, fallbacks: number,
  *   rollbacks: number, escalations: number, policy_blocks: number, seconds_to_revoke: number|null, cost_inr: number}} Scorecard
  * @typedef {Omit<IncidentSummary, 'outsiders'> & {summary?: string, revoked_at?: number|null, new_key?: string|null,

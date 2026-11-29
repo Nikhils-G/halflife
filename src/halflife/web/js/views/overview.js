@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { resource } from '../resource.js';
 import { bind, empty, skeleton } from '../components/state.js';
 import { ask } from '../components/ask.js';
-import { headlineNode, incidentRow, keymap } from '../components/rows.js';
+import { headlineNode, incidentRow, keymap, sinceLine } from '../components/rows.js';
 import { exposureWindow } from '../components/window.js';
 import { money, secs } from '../format.js';
 
@@ -15,9 +15,11 @@ export function overview(ctx) {
   const figures = resource((s) => api.overview(s), { every: 5000 });
   const incidents = resource((s) => api.incidents({ limit: 6 }, s), { every: 5000 });
   const services = resource((s) => api.services(s), { every: 2000 });
+  const ledger = resource((s) => api.ledger({ limit: 1 }, s), { every: 15000 });
 
   const headline = h('div');
   const figureLine = h('div');
+  const since = h('div');
   const windowBox = h('div');
   const asks = h('div');
   const recent = h('div');
@@ -57,6 +59,13 @@ export function overview(ctx) {
         h('span', null, h('b', { text: String(o.policy_blocks) }), 'refused by policy'),
         h('span', null, h('b', { text: money(o.model_spend_inr) }), 'model spend, this run')),
     }),
+    bind(since, ledger, {
+      what: 'the history',
+      loading: nothing,
+      isEmpty: (l) => !l.summary.incidents,
+      empty: nothing, // nothing finished yet: no line
+      render: (l) => h('div', { class: 'sincewrap' }, sinceLine(l.summary), h('a', { class: 'aside', href: '#/history', text: 'History' })),
+    }),
     bind(asks, ctx.questions, {
       what: 'the questions for on-call',
       loading: nothing,
@@ -87,7 +96,7 @@ export function overview(ctx) {
   paint();
 
   const node = h('div', { class: 'stack' },
-    h('div', null, headline, figureLine),
+    h('div', null, headline, figureLine, since),
     windowBox,
     asks,
     h('section', { class: 'section', 'aria-labelledby': 'h-recent' },
@@ -98,7 +107,7 @@ export function overview(ctx) {
   return {
     node,
     title: 'Overview',
-    destroy() { unsub.forEach((u) => u()); figures.stop(); incidents.stop(); services.stop(); win?.destroy(); },
+    destroy() { unsub.forEach((u) => u()); figures.stop(); incidents.stop(); services.stop(); ledger.stop(); win?.destroy(); },
   };
 }
 

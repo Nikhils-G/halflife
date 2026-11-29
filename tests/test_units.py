@@ -657,7 +657,8 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/incidents/{incident_id}/trace", "/v1/overview", "/v1/services", "/v1/events",
                                   "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
-                                  "/metrics", "/stream"}  # the dashboard's own endpoints are not part of the API
+                                  "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace"}  # the dashboard's own
+    # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]
     assert set(findings["requestBody"]["content"]["application/json"]["examples"]) == {"text", "gitleaks"}
@@ -850,3 +851,51 @@ def test_scorecard_counts_come_from_the_audit_log():
     assert any(e["type"] == "trigger" and e["data"]["message"].startswith("On-call answered")
                for e in touched)  # counted in the run the answer resumed, not the one that asked
     assert "0 human touches" in incidents.scorecard_line(incidents.scorecard(runs[0]))
+
+
+def test_ledger_keeps_every_incident_across_resets_and_bounds_disk(tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    from halflife import incidents, ledger
+
+    trace = [json.loads(line) for line in (Path(__file__).parents[1] / "traces" / "demo-full-story.jsonl").read_text().splitlines()]
+    runs = incidents.runs(trace)
+    root = tmp_path / "ledger"
+    monkeypatch.setattr(ledger, "KEEP_TRACES", 2)
+    for i, run in enumerate(runs[:3]):
+        ledger.add({"id": f"INC-00{i + 1}", "filed_at": 1000.0 + i, "severity": "breach" if i == 0 else "exposure",
+                    "proved_dead": i == 0}, run, "scheduled", root)
+    records = ledger.entries(root)
+    assert [r["data"]["incident"] for r in records] == ["INC-001", "INC-002", "INC-003"]
+    assert len(list((root / "traces").glob("*.jsonl"))) == 2  # the newest traces stay, every record stays
+    s = ledger.summary(records, root)
+    assert (s["incidents"], s["keys_revoked_and_proven_dead"], s["median_seconds_to_revoke"]) == (3, 1, 28)
+    assert s["chain_ok"] and s["since"] == 1000.0 and s["last_at"] == 1002.0 and s["by_trigger"] == {"scheduled": 3}
+    assert s["spend_inr"] == round(0.7136 + 0.3031 + 0.6219, 2)
+
+    # a fresh install reads back the incidents already in its watcher logs, labelled as such, once
+    logs = tmp_path / "runs"
+    logs.mkdir()
+    shutil.copy(Path(__file__).parents[1] / "traces" / "demo-full-story.jsonl", logs / "watch-1.jsonl")
+    filed = sum(e["type"] == "incident.filed" for e in map(json.loads, (logs / "watch-1.jsonl").read_text().splitlines()))
+    assert ledger.start(logs, tmp_path / "fresh") == filed > 0
+    assert ledger.start(logs, tmp_path / "fresh") == 0
+    fresh = ledger.summary(ledger.entries(tmp_path / "fresh"), tmp_path / "fresh")
+    assert fresh["incidents"] == filed and fresh["by_trigger"] == {ledger.BEFORE: filed} and fresh["chain_ok"]
+
+
+def test_api_ledger_lists_newest_first_and_serves_kept_traces(tmp_path, monkeypatch):
+    from halflife import ledger
+
+    c = _api(tmp_path, monkeypatch)
+    assert c.get("/v1/ledger").json()["incidents"] == []
+    events = [{"seq": 1, "ts": 5.0, "type": "trigger", "data": {"source_id": "ci-1"}, "hash": "h1"}]
+    for i in (1, 2):
+        ledger.add({"id": f"INC-00{i}", "filed_at": float(i)}, events, "visitor", tmp_path / "ledger")
+    body = c.get("/v1/ledger").json()
+    assert [r["incident"] for r in body["incidents"]] == ["INC-002", "INC-001"] and body["summary"]["incidents"] == 2
+    n = body["incidents"][0]["n"]
+    assert [r["incident"] for r in c.get(f"/v1/ledger?before={n}").json()["incidents"]] == ["INC-001"]
+    assert '"source_id": "ci-1"' in c.get(f"/v1/ledger/{n}/trace").text
+    assert c.get("/v1/ledger/999/trace").status_code == 404
