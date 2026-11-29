@@ -107,8 +107,8 @@ async function leak(/** @type {HTMLButtonElement} */ button) {
   button.disabled = true;
   try {
     const r = await api.leak();
-    if (r.busy) banner('leak', 'The agent is still on the last incident. Try again when it finishes.');
-    else { banner('leak', ''); location.hash = '#/activity'; }
+    banner('leak', r.busy ? 'The agent is still on the last incident: watch it here, then leak another.' : '');
+    location.hash = '#/activity'; // either way, this is where it is happening
   } catch (err) {
     banner('leak', describe(err, 'the demo leak').body);
   }
