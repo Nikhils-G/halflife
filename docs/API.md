@@ -1,7 +1,7 @@
 # Halflife HTTP API (v1)
 
 `halflife watch` serves this API next to the dashboard: http://127.0.0.1:8808 locally, and on the live demo at
-https://halflife.188-245-251-229.sslip.io. Every endpoint and field is described interactively at **`/docs`**
+https://halflife.188-245-251-229.sslip.io. The full reference, with examples, auth, errors and a request console, is at **`/docs`**
 (OpenAPI: `/openapi.json`).
 
 What it is for: your scanner or CI sends leak findings **in**; your dashboards, chat bots and on-call tools read

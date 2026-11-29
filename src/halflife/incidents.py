@@ -37,10 +37,10 @@ def merge_access(facts: dict, clients: list[dict]) -> None:
 def project(events: list[dict]) -> dict:
     facts: dict = {"detected_at": None, "source": None, "credential": None, "leaked_key": None,
                    "revoked_at": None, "proved_dead": None, "time_to_revoke_s": None, "escalated": False,
-                   "exposed": False, "outsiders": {}, "timeline": []}
+                   "exposed": False, "new_key": None, "moved": [], "scrubbed": [], "outsiders": {}, "timeline": []}
 
     def note(ts: float, what: str) -> None:
-        facts["timeline"].append({"at": time.strftime("%H:%M:%S", time.localtime(ts)), "what": what})
+        facts["timeline"].append({"at": time.strftime("%H:%M:%S", time.localtime(ts)), "ts": ts, "what": what})
 
     for e in events:
         kind, d, ts = e["type"], e["data"], e["ts"]
@@ -55,9 +55,11 @@ def project(events: list[dict]) -> dict:
             tool, r = d["tool"], d.get("result") or {}
             if tool == "prepare_rotation" and r.get("prepared"):
                 facts["leaked_key"], facts["credential"] = r["old_key"], r["old_key"].split("@")[0]
+                facts["new_key"] = r["new_key"]
                 note(ts, f"new key {r['new_key']} created; {r['old_key']} still valid during the move")
             elif tool == "roll_consumer":
                 if r.get("rolled"):
+                    facts["moved"].append(r["consumer"])
                     note(ts, f"{r['consumer']} moved to {r['now_on']} (health soak passed)")
                 else:
                     note(ts, f"{r.get('consumer')} failed on the new key; rolled back to {r.get('rolled_back_to')}")
@@ -86,6 +88,7 @@ def project(events: list[dict]) -> dict:
                 facts["escalated"] = True
                 note(ts, "escalated to on-call")
             elif tool == "redact_source":
+                facts["scrubbed"].append(r.get("source_id"))
                 note(ts, f"scrubbed {r.get('source_id')}")
     return finalise(facts)
 

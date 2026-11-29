@@ -612,3 +612,56 @@ def test_github_run_logs_become_sources_and_the_scrub_deletes_them(tmp_path, mon
     assert ("DELETE", "/repos/acme/ci-demo/actions/runs/7/logs", "Bearer github_pat_test") in calls
     monkeypatch.delenv("HALFLIFE_GITHUB_TOKEN")
     assert github.configured() is None  # off unless both are set
+
+
+def test_the_stop_button_really_pulls_the_kill_switch(tmp_path):
+    from types import SimpleNamespace as NS
+
+    from fastapi.testclient import TestClient
+
+    from halflife.monitor import create_app
+
+    kill, events = KillSwitch(), []
+    rt = NS(kill=kill, log=NS(emit=lambda kind, **data: events.append(kind)))
+    r = TestClient(create_app({"rt": rt})).post("/stop")
+    assert r.status_code == 200 and r.json()["stopped"] is True
+    assert kill.killed and events == ["kill.engaged"]
+    assert TestClient(create_app({"rt": rt})).post("/v1/stop").json() == {"stopped": True, "already": True}
+
+
+def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from halflife.monitor import create_app
+
+    c = TestClient(create_app({"rt": None}))
+    spec = c.get("/openapi.json").json()
+    assert set(spec["paths"]) == {"/v1/findings", "/v1/incidents", "/v1/incidents/{incident_id}", "/v1/credentials",
+                                  "/v1/escalations", "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
+                                  "/metrics", "/stream"}  # the dashboard's own endpoints are not part of the API
+    assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
+    findings = spec["paths"]["/v1/findings"]["post"]
+    assert set(findings["requestBody"]["content"]["application/json"]["examples"]) == {"text", "gitleaks"}
+    assert {"bearerToken": []} in findings["security"] and {"webhookSignature": []} in findings["security"]
+    assert spec["paths"]["/v1/stop"]["post"]["security"] == [{"bearerToken": []}]
+    assert all(op.get("summary") and op.get("description") for path in spec["paths"].values() for op in path.values())
+    assert "createApiReference" in c.get("/docs").text
+
+
+def test_an_intruder_using_a_service_name_cannot_make_us_censor_that_name(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from halflife import sandbox
+    from halflife.engine import Engine
+
+    async def clients(identities):
+        return [{"identity": "orders_a", "addr": "10.9.9.9", "app": "worker"},
+                {"identity": "orders_a", "addr": "10.9.9.8", "app": "PAYLOAD-77X"}]
+
+    monkeypatch.setattr(sandbox, "service_addrs", lambda: {"172.18.0.6": "storefront"})
+    fake = NS(drivers={"postgres": NS(clients=clients)}, untrusted=set(), external={})
+    fake._client_label = lambda addr, services: Engine._client_label(fake, addr, services)
+    fake._key_for_identity = lambda credential, identity: "orders-db@v1"
+    out = asyncio.run(Engine.t_live_sessions(fake, "orders-db"))
+    assert {s.get("claims_to_be") for s in out["sessions"]} == {"worker", "PAYLOAD-77X"}  # both are shown as claims
+    assert fake.untrusted == {"PAYLOAD-77X"}  # only the unknown name is stripped from what we send out

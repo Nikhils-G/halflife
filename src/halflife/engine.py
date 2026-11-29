@@ -158,8 +158,11 @@ class Engine:
                 "known_service": None if label == "unverified" else label in sandbox.SERVICES, "count": 0})
             g["count"] += 1
             if g["known_service"] is False and c["app"]:
-                # the name an outsider gives itself is attacker-written: shown only if short and plain
-                self.untrusted.add(c["app"])
+                # the name an outsider gives itself is attacker-written: shown only if short and plain, and never
+                # carried out in our messages. Our own names are no payload: an intruder calling itself "worker"
+                # must not make us censor the word worker in every report.
+                if c["app"] not in sandbox.SERVICES and c["app"] not in sandbox.INVENTORY:
+                    self.untrusted.add(c["app"])
                 g["claims_to_be"] = c["app"] if re.fullmatch(r"[A-Za-z0-9_.-]{1,24}", c["app"]) else "(unprintable)"
         return {"credential": credential, "sessions": list(groups.values())}
 

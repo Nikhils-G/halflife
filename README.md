@@ -14,7 +14,7 @@ slow, scary and usually done at 3 a.m. Halflife does it unattended.
 Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-251-229.sslip.io** · Demo video: _link added on submission_ · MIT licence ·
 [![tests](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml/badge.svg)](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml)
 
-![The live monitor mid-rotation: FIXING, steps 1 to 3 done, storefront and worker on the new password, cron (missing from the inventory) still on the old one, an intruder calling itself "worker" flagged in red, and every action in plain English with the agent's reason](docs/monitor-rotation.png)
+![Live activity mid-rotation: the exposure window of the leaked key drawn to scale, the steps done so far, every action in plain English with the agent's reason, and who holds which key: cron (not in the inventory) still on the old one, an intruder calling itself "worker" in red](docs/monitor-rotation.png)
 
 ## For judges: the first five minutes
 
@@ -55,7 +55,7 @@ CI job prints DATABASE_URL (with the password) into a public build log; seconds 
  → INC-001, severity BREACH, timeline computed from the audit log · on-call paged · owner notified · log scrubbed
 ```
 
-![When it finishes: FIXED in 28 s, every step done, the intruder cut off by the revoke, INC-001 filed as a BREACH and on-call paged](docs/monitor-breach.png)
+![The incident page: 22 s from alert to old key dead, the exposure window with every step marked, the remediation proof checked off from the audit log, and what the outsider did with the key](docs/app-incident.png)
 
 It plugs in behind the scanner you already run: `halflife ingest gitleaks-report.json` (or trufflehog's
 JSON lines). Each finding is re-checked against the real key values before anything is touched, so a
@@ -70,6 +70,24 @@ It also handles the cases where the right answer is **not** to finish:
 | A second leak while the first rotation waits on a human | Refused by the blast-radius rule (one rotation at a time); queued and retried when the first one is done. |
 | The model API fails twice and the database restarts mid-rotation | Retries, then a fallback model. When the fallback model tried to revoke before moving cron, code refused it; it moved cron and revoked ([trace](traces/fault-fallback-revoke-blocked.jsonl)). |
 | STOP pressed mid-rotation | The pending call is cancelled, not finished. Every service stays on a working key. All further actions are denied. |
+
+## The app
+
+`halflife watch` (and `halflife demo`) serve it on http://127.0.0.1:8808; the [live demo](https://halflife.188-245-251-229.sslip.io)
+is the same app. Everything in it is built on the [HTTP API](docs/API.md).
+
+| Page | What it is for |
+| --- | --- |
+| **Overview** | The state right now, the median time from alert to old key dead, the latest rotation's exposure window, who holds which key, and anything waiting for a human, with an answer box |
+| **Live activity** | Every action as it happens, in plain English, with the agent's stated reason, the policy verdict and the raw details one click away |
+| **Incidents** | Every incident; each has its own page with the exposure window, the remediation proof, who used the key and the timeline |
+| **Credentials** | Each managed credential's versions (revoked, current, still valid) and which service is on which |
+| **Integrations** | What is connected (findings API, scanners, chat alerts, GitHub Actions), with copy-paste commands and a test button |
+| **API reference** | `/docs`: every endpoint with examples, auth, errors and a request console |
+
+![Overview: the state, the median time to revoke, the latest rotation's exposure window, who holds which key, and the questions waiting for a human](docs/app-overview.png)
+
+![The API reference at /docs: quick start, authentication, signing a finding like a webhook, and every endpoint with examples](docs/api-reference.png)
 
 ## Use it in your team
 
@@ -133,7 +151,7 @@ one, then injects four incidents into a fresh sandbox and lets the agent handle 
   other OpenAI-compatible API with tool calling should work (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`),
   but we only tested Sarvam's models.
 - **Cost of a live run:** about **₹0.70 per incident** (median of 70 live runs, ≈ $0.008); the four-incident demo
-  cost ₹2.48 (≈ $0.03). The CLI and the
+  cost ₹2.33 (≈ $0.03). The CLI and the
   monitor show the exact cost. A run stops itself above ₹20 (`HALFLIFE_BUDGET_INR`).
 - **Kill switch:** press STOP on the monitor, or `uv run halflife demo --kill` and then
   `uv run halflife stop` from another terminal (`--stop-after 4` does it automatically).
@@ -168,7 +186,7 @@ Every number here comes from a results file in the repo, written by the command 
 | STOP after every event of a rotation, then a restart | **34/34** stop points: services up, nothing ran after STOP, the job finished | [tests/sweep/RESULTS.md](tests/sweep/RESULTS.md) |
 | `kill -9` of the watcher mid-rotation, live | resumed and finished: **8/8** checks | [tests/restart/RESULTS.md](tests/restart/RESULTS.md) |
 | Engine on the real sandbox without a model | **41/41** checks, in CI on every push | [tests/live_scripted.py](tests/live_scripted.py) |
-| Unit tests | **44/44**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| Unit tests | **47/47**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
 | All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 41/41, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
 
 ## Safety, in one paragraph
