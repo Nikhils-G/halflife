@@ -193,7 +193,8 @@ Every number here comes from a results file in the repo, written by the command 
 | STOP after every event of a rotation, then a restart | **34/34** stop points: services up, nothing ran after STOP, the job finished | [tests/sweep/RESULTS.md](tests/sweep/RESULTS.md) |
 | `kill -9` of the watcher mid-rotation, live | resumed and finished: **8/8** checks | [tests/restart/RESULTS.md](tests/restart/RESULTS.md) |
 | Engine on the real sandbox without a model | **41/41** checks, in CI on every push | [tests/live_scripted.py](tests/live_scripted.py) |
-| Unit tests | **53/53**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| Unit tests | **55/55**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| The live demo under abuse: 30 rapid Leak presses, a 4th rotation in one hour, a visitor's Stop, the daily budget | 1 of 30 accepted; the 4th rotation blocked by `rate.max_rotations_per_hour`; visitor Stop refused (401), the demo back by itself 63 s after an operator Stop; over-budget leaks refused | [tests/live-demo/RESULTS.md](tests/live-demo/RESULTS.md) |
 | The dashboard: strict type check, lint, 26 unit tests (its reducer runs over the committed traces; colour contrast is computed from the tokens) and 12 browser tests (every page at 1280 and 320 px, keyboard only, failures, the answer form, Stop) | all pass, in CI on every push | [tests/web](tests/web), [tests/e2e](tests/e2e) |
 | All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 41/41, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
 

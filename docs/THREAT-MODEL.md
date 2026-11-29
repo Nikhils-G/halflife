@@ -84,8 +84,10 @@ The model sits on the untrusted side of `Engine.call`: everything it asks for is
   which a cross-site form cannot send and a cross-site fetch is refused by preflight. `HALFLIFE_API_TOKEN` closes it.
   Stop fails safe, but the leaked key stays live.
 - **The public demo** (`halflife watch --public`) refuses STOP from visitors, but its LEAK A KEY button has no
-  authentication: anyone can start an incident. The only guard is one incident at a time, and every
-  credential in that sandbox is throwaway. A real deployment has no such button.
+  authentication: anyone can start an incident. The guards: one incident at a time, at most 3 rotations an hour,
+  a ₹100 daily model budget, memory/CPU/process limits on every sandbox container, and a Stop that brings the demo
+  back by itself a minute later; every credential in that sandbox is throwaway
+  ([proofs](../tests/live-demo/RESULTS.md)). A real deployment has no such button.
 - **Watcher state file.** Apart from the evidence, it is not signed: editing it can make the watcher skip or
   re-handle items, or reset the hourly rate limit. Open rotations never come from it; they are rebuilt from
   the servers.
