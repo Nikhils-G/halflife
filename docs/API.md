@@ -15,7 +15,10 @@ incidents and key status, answer an escalation, or pull the kill switch.
 | `POST /v1/escalations/{credential}/answer`, `POST /v1/stop` | `Authorization: Bearer <HALFLIFE_API_TOKEN>` |
 | Reads (`GET`) | nothing: no secret value ever appears in them, only labels like `orders-db@v1` |
 
-With neither variable set, a local install is open (it listens on 127.0.0.1 only). The public demo is never open.
+With neither variable set, a local install is open (it listens on 127.0.0.1 only), except that answering and
+stopping need the header `X-Halflife-Client: <anything>`: a web page from another site cannot send it, so a browser
+tab you happen to have open cannot press Stop. The public demo is never open. Answering a question that is already
+answered returns `409`. Every error is `{"detail": "<one sentence>"}`.
 A finding cannot rotate anything by itself: the scanner re-checks the text against the real key values, and only a
 live managed key starts a rotation.
 
@@ -58,8 +61,19 @@ curl http://127.0.0.1:8808/v1/incidents                 # newest first: id, seve
 curl http://127.0.0.1:8808/v1/incidents/INC-001         # facts from the audit log, the timeline and the report (markdown)
 curl http://127.0.0.1:8808/v1/credentials               # current key, valid and revoked versions, rotating, waiting_for_human
 curl http://127.0.0.1:8808/v1/escalations               # questions asked to on-call, and whether each was answered
+curl http://127.0.0.1:8808/v1/overview                  # the numbers at a glance, computed on the server
+curl http://127.0.0.1:8808/v1/services                  # who holds which key right now, asked live from each service
+curl http://127.0.0.1:8808/v1/policy                    # every rule enforced in code, and how often it fired
+curl http://127.0.0.1:8808/v1/audit                     # recompute the audit hash chain: {"ok": true, "records": 248, ...}
+curl http://127.0.0.1:8808/v1/incidents/INC-001/trace   # that incident's audit records, one JSON object per line
+curl "http://127.0.0.1:8808/v1/events?after=120"        # audit events after a sequence number (or ?before=, ?limit=)
 curl -N http://127.0.0.1:8808/stream                    # every audit event, live (server-sent events)
 ```
+
+`/v1/incidents` takes `?severity=breach|exposure|none`, `?limit=` and `?before=<incident id>`; each row has a `status`
+(`fixed`, `waiting`, `held`, `no_action`), `detected_at` and `filed_at` (Unix seconds, UTC). The stream sends
+`id: <run>:<seq>` with every event and resumes from `Last-Event-ID` (or `?after=`), so a reconnect gets only what it
+missed. `GET /v1/session` says which actions exist for the caller.
 
 An incident, shortened:
 

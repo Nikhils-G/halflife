@@ -268,13 +268,17 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     rt = Runtime(f"watch-{time.strftime('%Y%m%d-%H%M%S')}")
     busy = {"handling": False, "at": 0.0}  # public demo: one incident at a time
 
+    def is_busy() -> bool:
+        return busy["handling"] or time.time() - busy["at"] < 60  # 60 s: an injected item not picked up yet
+
     def leak() -> dict:
-        if busy["handling"] or time.time() - busy["at"] < 60:  # 60 s: an injected item not picked up yet
+        if is_busy():
             return {"busy": "the agent is still on the last incident; try again when it finishes"}
         kind = random.choice(PUBLIC_INCIDENTS + (["leak-github"] if github.configured() else []))
         CHAOS[kind](rt.store)
         busy["at"] = time.time()
         return {"injected": kind}
+    leak.busy = is_busy
     server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None), host="127.0.0.1",
                                            port=port, log_level="warning"))
     serving = asyncio.create_task(server.serve())

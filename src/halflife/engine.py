@@ -369,7 +369,8 @@ class Engine:
         inc = f"INC-{next(self.incidents):03d}"
         (folder / f"{inc}.md").write_text(self.redact(incidents.render(inc, title, summary, facts)))
         (folder / f"{inc}.json").write_text(self.redact(json.dumps(
-            {"id": inc, "run": self.log.run_id, "title": title, "summary": summary, **facts}, indent=1)))
+            {"id": inc, "run": self.log.run_id, "seq_start": self.log.seq_run_start, "filed_at": round(time.time(), 3),
+             "title": title, "summary": summary, **facts}, indent=1)))
         outsiders = sorted(facts["outsiders"])
         self.log.emit("incident.filed", incident=inc, severity=facts["severity"], credential=cred,
                       time_to_revoke_s=facts["time_to_revoke_s"], outsiders=outsiders)

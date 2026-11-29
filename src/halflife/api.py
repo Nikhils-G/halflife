@@ -13,17 +13,22 @@ import hmac
 import json
 import os
 import re
+import statistics
 import tempfile
 import time
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import sandbox
+from .events import RUNS, verify
 from .ingest import from_report
+from .safety.policy import RULES
 from .secret_store import SANDBOX
 
 KINDS = {"ci", "tickets", "chat", "email", "documents", "web", "scanner", "pull-requests", "transcripts"}
@@ -145,6 +150,10 @@ class Accepted(BaseModel):
 
 class IncidentSummary(BaseModel):
     id: str = Field(examples=["INC-001"])
+    status: str = Field(description="`fixed` (old key revoked), `waiting` (a human was asked), `held` (a live key is "
+                                    "not revoked yet) or `no_action` (nothing leaked).", examples=["fixed"])
+    detected_at: float | None = Field(None, description="When the alert arrived (Unix seconds, UTC).", examples=[1764355789.2])
+    filed_at: float | None = Field(None, description="When the incident was filed (Unix seconds, UTC).", examples=[1764355821.9])
     title: str | None = Field(None, examples=["orders-db password leaked in a public CI log, used by an outsider"])
     severity: str = Field(description="`breach` (someone outside used the key), `exposure` (a secret leaked) or "
                                       "`none` (nothing secret in it).", examples=["breach"])
@@ -174,6 +183,8 @@ class Credential(BaseModel):
 
 
 class Escalation(BaseModel):
+    id: str = Field(examples=["Q-3"])
+    asked_at: float = Field(description="When Halflife asked (Unix seconds, UTC).", examples=[1764355800.5])
     ts: float = Field(examples=[1764355800.5])
     credential: str | None = Field(None, examples=["orders-cache"])
     update: bool = Field(False, description="A follow-up to an earlier question in the same incident.")
@@ -206,6 +217,52 @@ class Integrations(BaseModel):
                                        examples=["acme/ci-demo"])
 
 
+class Session(BaseModel):
+    public: bool = Field(description="The public demo: visitors can leak a key, and cannot stop or answer.")
+    can_stop: bool
+    can_answer: bool
+    can_leak: bool
+    needs_token: bool = Field(description="Stop and Answer need the operator token (`Authorization: Bearer ...`).")
+    demo_busy: bool = Field(description="The public demo is handling an incident: Leak a key will be refused.")
+
+
+class Overview(BaseModel):
+    incidents: dict[str, int] = Field(examples=[{"total": 4, "breach": 1, "exposure": 2, "none": 1}])
+    time_to_revoke_s: dict[str, int | None] = Field(examples=[{"count": 1, "median": 28, "fastest": 28, "slowest": 28}])
+    keys_revoked: int = Field(examples=[1])
+    policy_blocks: int = Field(description="Actions refused by a rule in code, this watcher run.", examples=[2])
+    model_spend_inr: float = Field(description="Model spend in rupees, this watcher run.", examples=[2.33])
+    waiting: int = Field(description="Questions for on-call that nobody answered yet.", examples=[1])
+    killed: bool
+
+
+class KeyInUse(BaseModel):
+    credential: str = Field(examples=["orders-db"])
+    version: int = Field(examples=[2])
+    state: str = Field(description="`current`, `old` (still valid, not current) or `revoked`.", examples=["current"])
+    in_inventory: bool = Field(description="The inventory lists this service as a user of the credential.")
+
+
+class Service(BaseModel):
+    service: str = Field(examples=["cron"])
+    ok: bool
+    keys: list[KeyInUse]
+    errors: list[str] = []
+
+
+class Rule(BaseModel):
+    rule: str = Field(examples=["revoke.old_key_still_in_use"])
+    description: str = Field(examples=["One of our services still uses the old key: revoking it would cause an outage"])
+    blocked: int = Field(description="How often it refused or cleaned an action, this watcher run.", examples=[1])
+
+
+class Audit(BaseModel):
+    ok: bool = Field(description="Every record hashes the one before it and the head anchor matches.")
+    records: int = Field(examples=[248])
+    detail: str = Field(examples=["chain intact, head anchor matches"])
+    run: str = Field(examples=["watch-20261129-013000"])
+
+
 class Health(BaseModel):
     ok: bool = Field(examples=[True])
     killed: bool = Field(description="The kill switch is engaged.", examples=[False])
@@ -230,6 +287,34 @@ FINDINGS_BODY = {"requestBody": {"required": True, "content": {
     "security": [{"bearerToken": []}, {"webhookSignature": []}]}
 
 
+RUN_END = ("run.finish", "run.incomplete", "run.stopped", "run.crashed")
+
+
+def _status(d: dict) -> str:
+    if d.get("revoked_at"):
+        return "fixed"
+    if d.get("escalated"):
+        return "waiting"
+    return "held" if d.get("leaked_key") else "no_action"
+
+
+def _incidents() -> list[dict]:
+    return [json.loads(f.read_text()) for f in sorted((SANDBOX / "tracker").glob("INC-*.json"), reverse=True)]
+
+
+def _records(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def _questions() -> list[dict]:
+    """Every question asked to on-call, oldest first, with whether a later answer covers it."""
+    q, a = SANDBOX / "oncall" / "queue.jsonl", SANDBOX / "oncall" / "answers.jsonl"
+    answers = _records(a)
+    return [e | {"id": f"Q-{n}", "asked_at": e["ts"],
+                 "answered": any(x["credential"] == e.get("credential") and x["ts"] >= e["ts"] for x in answers)}
+            for n, e in enumerate(_records(q), 1)]
+
+
 def record_answer(credential: str, note: str) -> None:
     """On-call's answer to an escalation; a running watcher resumes the open rotation within seconds."""
     path = SANDBOX / "oncall" / "answers.jsonl"
@@ -247,13 +332,43 @@ def _authorize(request: Request, body: bytes, public: bool, token_only: bool) ->
                                                          expected.encode()):
         return
     if not (secret or token) and not public:
-        return  # nothing configured: a local install, reachable on 127.0.0.1 only
+        # nothing configured: a local install, reachable on 127.0.0.1 only. Operator actions still need a header that
+        # another web page cannot send (a cross-site form or image can't; a cross-site fetch is stopped by preflight)
+        if not token_only or request.headers.get("x-halflife-client"):
+            return
+        raise HTTPException(401, "send the header X-Halflife-Client with this request (any value)")
     raise HTTPException(401, "missing or invalid credentials")
 
 
-def routers(rt_holder: dict, public: bool, stop) -> list[APIRouter]:
-    """The /v1 API and the ops endpoints. stop() pulls the kill switch, shared with the dashboard's button."""
+def routers(rt_holder: dict, public: bool, stop, busy=None) -> list[APIRouter]:
+    """The /v1 API and the ops endpoints. stop() pulls the kill switch; busy() says the public demo is occupied."""
     api, ops = APIRouter(prefix="/v1"), APIRouter()
+    http = httpx.AsyncClient(timeout=3)
+
+    @api.get("/session", response_model=Session, tags=["Operations"], summary="What this visitor may do")
+    async def session() -> dict:
+        """Which actions exist for whoever is looking: the dashboard shows only what will work."""
+        return {"public": public, "can_stop": not public, "can_answer": not public, "can_leak": public,
+                "needs_token": not public and bool(os.environ.get("HALFLIFE_API_TOKEN")),
+                "demo_busy": bool(busy and busy())}
+
+    @api.get("/overview", response_model=Overview, tags=["Incidents"], summary="The numbers at a glance")
+    async def overview() -> dict:
+        """Incident counts, time from alert to old key revoked, keys revoked, actions refused by policy, model
+        spend and questions waiting: computed once here, so every screen and client shows the same figures."""
+        rt, incs = rt_holder["rt"], _incidents()
+        ttr = sorted(i["time_to_revoke_s"] for i in incs if i.get("time_to_revoke_s") is not None)
+        events = _records(rt.log.path)
+        waiting = {q["credential"] for q in _questions() if not q["answered"] and q.get("credential") and not q.get("update")}
+        return {"incidents": {"total": len(incs)} | {s: sum(i.get("severity") == s for i in incs)
+                                                     for s in ("breach", "exposure", "none")},
+                "time_to_revoke_s": {"count": len(ttr), "median": statistics.median_low(ttr) if ttr else None,
+                                     "fastest": ttr[0] if ttr else None, "slowest": ttr[-1] if ttr else None},
+                "keys_revoked": sum(bool(rt.store.read(c, v).get("revoked")) for c in sandbox.CREDENTIALS
+                                    for v in range(1, rt.store.current_version(c) + 1)),
+                "policy_blocks": sum(e["type"] == "tool.blocked" for e in events),
+                "model_spend_inr": round(sum(e["data"].get("cost_inr") or 0 for e in events if e["type"] == "run.finish"), 2),
+                "waiting": len(waiting), "killed": rt.kill.killed}
 
     @api.post("/findings", status_code=202, response_model=Accepted, tags=["Findings"], openapi_extra=FINDINGS_BODY,
               summary="Send a finding", responses={**ERRORS, 413: {"description": "Body larger than 1 MB"},
@@ -289,16 +404,14 @@ def routers(rt_holder: dict, public: bool, stop) -> list[APIRouter]:
         return {"accepted": [sid for sid, _ in out]}
 
     @api.get("/incidents", response_model=list[IncidentSummary], tags=["Incidents"], summary="List incidents")
-    async def incidents() -> list[dict]:
-        """Every incident, newest first, with its severity, the leaked key, the time from alert to revoke, whether the
-        old key was proven dead, and who outside used it."""
-        out = []
-        for f in sorted((SANDBOX / "tracker").glob("INC-*.json"), reverse=True):
-            d = json.loads(f.read_text())
-            keep = ("id", "title", "severity", "credential", "leaked_key", "source", "time_to_revoke_s", "proved_dead",
-                    "escalated")
-            out.append({k: d.get(k) for k in keep} | {"outsiders": sorted(d.get("outsiders") or {})})
-        return out
+    async def incidents(severity: str | None = None, limit: int = 50, before: str | None = None) -> list[dict]:
+        """Incidents, newest first. `severity` filters (`breach`, `exposure`, `none`); `limit` (1 to 200) and `before`
+        (an incident id) page through older ones."""
+        keep = ("id", "title", "severity", "credential", "leaked_key", "source", "time_to_revoke_s", "proved_dead",
+                "escalated", "detected_at", "filed_at")
+        out = [{k: d.get(k) for k in keep} | {"outsiders": sorted(d.get("outsiders") or {}), "status": _status(d)}
+               for d in _incidents() if (not severity or d.get("severity") == severity) and (not before or d["id"] < before)]
+        return out[:max(1, min(limit, 200))]
 
     @api.get("/incidents/{incident_id}", tags=["Incidents"], summary="Get an incident",
              responses={404: {"description": "No such incident"}, 200: {"content": {"application/json": {"example": {
@@ -314,7 +427,71 @@ def routers(rt_holder: dict, public: bool, stop) -> list[APIRouter]:
         path = SANDBOX / "tracker" / f"{incident_id}.json"
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
-        return json.loads(path.read_text()) | {"report_markdown": path.with_suffix(".md").read_text()}
+        d = json.loads(path.read_text())
+        return d | {"status": _status(d), "report_markdown": path.with_suffix(".md").read_text()}
+
+    @api.get("/incidents/{incident_id}/trace", response_class=PlainTextResponse, tags=["Incidents"],
+             summary="Get an incident's audit records", responses={404: {"description": "No such incident"}})
+    async def incident_trace(incident_id: str) -> str:
+        """The hash-chained audit records of the run that handled this incident, one JSON object per line: every
+        tool call with the agent's reason, each policy verdict, each result (redacted before it was written)."""
+        path = SANDBOX / "tracker" / f"{incident_id}.json"
+        if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
+            raise HTTPException(404, "no such incident")
+        d = json.loads(path.read_text())
+        records, start = _records(RUNS / f"{d.get('run')}.jsonl"), d.get("seq_start") or 1
+        while start > 1 and records[start - 2:start - 1] and records[start - 2]["type"] == "trigger":
+            start -= 1  # the alert that started the run sits just before it
+        out = []
+        for e in records[start - 1:]:
+            out.append(json.dumps(e, sort_keys=True))
+            if e["type"] in RUN_END:
+                break
+        return "\n".join(out) + "\n"
+
+    @api.get("/services", response_model=list[Service], tags=["Credentials"], summary="Who holds which key")
+    async def services() -> list[dict]:
+        """Each service's health and the key version it is using right now for every credential, asked live from
+        the service, with whether the inventory knows about it."""
+        rt, out = rt_holder["rt"], []
+        current = {c: rt.store.current_version(c) for c in sandbox.CREDENTIALS}
+        for name, url in sandbox.SERVICES.items():
+            try:
+                h = (await http.get(f"{url}/health")).json()
+            except Exception as e:  # an unreachable service is data for the screen, not a failed request
+                out.append({"service": name, "ok": False, "keys": [], "errors": [f"unreachable: {type(e).__name__}"]})
+                continue
+            keys = [{"credential": c, "version": v, "in_inventory": name in sandbox.INVENTORY.get(c, {}).get("consumers", []),
+                     "state": "revoked" if rt.store.read(c, v).get("revoked") else "current" if v == current.get(c) else "old"}
+                    for c, v in (h.get("versions") or {}).items() if c in current]
+            out.append({"service": name, "ok": bool(h.get("ok")), "keys": keys, "errors": list((h.get("errors") or {}).values())})
+        return out
+
+    @api.get("/events", tags=["Operations"], summary="List audit events")
+    async def events(before: int | None = None, after: int | None = None, limit: int = 400) -> list[dict]:
+        """Audit events of the running watcher, oldest first: `before` or `after` a sequence number, at most `limit`
+        (1 to 2000). Use it to load earlier history; `/stream` delivers new ones live."""
+        records = [e for e in _records(rt_holder["rt"].log.path)
+                   if (before is None or e["seq"] < before) and (after is None or e["seq"] > after)]
+        limit = max(1, min(limit, 2000))
+        return records[:limit] if after is not None and before is None else records[-limit:]
+
+    @api.get("/audit", response_model=Audit, tags=["Operations"], summary="Verify the audit chain")
+    async def audit() -> dict:
+        """Recompute the hash chain of the running watcher's audit log and compare its head with the anchor kept
+        outside the log: an edited, deleted or cut-off record makes this fail."""
+        log = rt_holder["rt"].log
+        ok, n, why = verify(log.path) if log.path.exists() else (True, 0, "no records yet")
+        return {"ok": ok, "records": n, "detail": why, "run": getattr(log, "run_id", "")}
+
+    @api.get("/policy", response_model=list[Rule], tags=["Operations"], summary="The rules enforced in code")
+    async def policy() -> list[dict]:
+        """Every rule that can refuse or redirect an action, in plain words, with how often it fired in this run."""
+        fired: dict[str, int] = {}
+        for e in _records(rt_holder["rt"].log.path):
+            if e["type"] == "policy.decision" and e["data"].get("verdict") in ("block", "escalate", "sanitise"):
+                fired[e["data"]["rule"]] = fired.get(e["data"]["rule"], 0) + 1
+        return [{"rule": r, "description": d, "blocked": fired.get(r, 0)} for r, d in RULES.items()]
 
     @api.get("/credentials", response_model=list[Credential], tags=["Credentials"], summary="List credentials")
     async def credentials() -> list[dict]:
@@ -335,24 +512,21 @@ def routers(rt_holder: dict, public: bool, stop) -> list[APIRouter]:
     @api.get("/escalations", response_model=list[Escalation], tags=["On-call"], summary="List escalations")
     async def escalations() -> list[dict]:
         """The questions Halflife asked on-call, newest first, and whether each was answered."""
-        q, a = SANDBOX / "oncall" / "queue.jsonl", SANDBOX / "oncall" / "answers.jsonl"
-        answers = [json.loads(line) for line in a.read_text().splitlines()] if a.exists() else []
-        out = []
-        for line in q.read_text().splitlines() if q.exists() else []:
-            e = json.loads(line)
-            e["answered"] = any(x["credential"] == e.get("credential") and x["ts"] >= e["ts"] for x in answers)
-            out.append(e)
-        return out[::-1]
+        return _questions()[::-1]
 
     @api.post("/escalations/{credential}/answer", response_model=Answered, tags=["On-call"],
               summary="Answer an escalation", openapi_extra={"security": BEARER},
-              responses={**ERRORS, 404: {"description": "Not a managed credential"}})
+              responses={**ERRORS, 404: {"description": "Not a managed credential"},
+                         409: {"description": "No open question about this credential"}})
     async def answer(credential: str, body: Answer, request: Request) -> dict:
         """Answer the question Halflife asked about a credential. The watcher unfreezes it and the agent resumes the
-        rotation: it moves the services still on the old key, then revokes it."""
+        rotation: it moves the services still on the old key, then revokes it. Answering twice is refused, so a
+        double submit cannot start two runs."""
         _authorize(request, b"", public, token_only=True)
-        if credential not in sandbox.CREDENTIALS:
+        if credential not in sandbox.INVENTORY:
             raise HTTPException(404, "not a managed credential")
+        if not any(q.get("credential") == credential and not q["answered"] for q in _questions()):
+            raise HTTPException(409, "there is no open question about this credential; it may already be answered")
         record_answer(credential, body.note)
         return {"answered": credential, "note": "a running watcher resumes the rotation within a few seconds"}
 
@@ -424,10 +598,16 @@ REFERENCE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   showToolbar: 'never', agent: {disabled: true}})</script></body></html>"""
 
 
-def install(app: FastAPI, rt_holder: dict, public: bool, stop) -> None:
+def install(app: FastAPI, rt_holder: dict, public: bool, stop, busy=None) -> None:
     """Mount the API on the dashboard's app, publish its OpenAPI document and the reference page at /docs."""
-    for r in routers(rt_holder, public, stop):
+    for r in routers(rt_holder, public, stop, busy):
         app.include_router(r)
+
+    @app.exception_handler(RequestValidationError)
+    async def one_error_shape(request: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0]  # every error is {"detail": "<one sentence>"}, validation errors included
+        where = ".".join(str(x) for x in first.get("loc", ()) if x != "body")
+        return JSONResponse({"detail": f"{where}: {first.get('msg', 'invalid')}".strip(": ")}, status_code=422)
 
     def openapi() -> dict:
         if not app.openapi_schema:

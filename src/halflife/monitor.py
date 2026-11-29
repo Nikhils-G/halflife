@@ -7,10 +7,22 @@ import asyncio
 import json
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from . import api, sandbox
+
+
+def backlog(records: list[dict], last_seq: str, tail: int) -> list[dict]:
+    """What a new stream connection gets first: only what it missed, or recent history from an incident's start."""
+    if last_seq.isdigit():
+        return [e for e in records if e["seq"] > int(last_seq)]
+    if len(records) <= tail:
+        return records
+    start = len(records) - tail
+    while start > 0 and records[start]["type"] != "trigger":
+        start -= 1  # never start in the middle of an incident
+    return records[start:]
 
 
 def create_app(rt_holder: dict, leak=None) -> FastAPI:
@@ -29,7 +41,7 @@ def create_app(rt_holder: dict, leak=None) -> FastAPI:
         rt.log.emit("kill.engaged", cancelled_tasks=n, reason=rt.kill.reason)
         return {"stopped": True, "cancelled_tasks": n}
 
-    api.install(app, rt_holder, public=leak is not None, stop=pull_stop)
+    api.install(app, rt_holder, public=leak is not None, stop=pull_stop, busy=getattr(leak, "busy", None))
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def page():
@@ -45,22 +57,28 @@ def create_app(rt_holder: dict, leak=None) -> FastAPI:
              response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {
                  "example": 'data: {"seq": 41, "type": "tool.done", "data": {"tool": "revoke", "result": '
                             '{"revoked": true, "key": "orders-db@v1", "proved_dead": true}}}'}}}})
-    async def stream():
-        """Every audit event of the running watcher as it happens: the backlog first, then live. Each event is one
-        hash-chained record: tool calls with the agent's reason, policy decisions with rule ids, results (redacted)."""
+    async def stream(request: Request, after: str | None = None, tail: int = 600):
+        """Every audit event of the running watcher as it happens: recent history first, then live. Each event is one
+        hash-chained record: tool calls with the agent's reason, policy decisions with rule ids, results (redacted).
+
+        Each event carries `id: <run>:<seq>`. A reconnect sends it back (`Last-Event-ID`, or `?after=`) and gets only
+        what it missed. A first connection gets about the last `tail` events, starting at the alert of an incident."""
         rt = rt_holder["rt"]
+        run = getattr(rt.log, "run_id", "")
         q: asyncio.Queue = asyncio.Queue()
         rt.log.subscribers.add(q)  # subscribe first, then send the backlog; the page drops duplicates by seq
+        last_run, _, last_seq = (request.headers.get("last-event-id") or after or "").rpartition(":")
 
         async def gen():
             try:
-                if rt.log.path.exists():
-                    for line in rt.log.path.read_text().splitlines():
-                        yield f"data: {line}\n\n"
+                yield "retry: 2000\n\n"
+                records = [json.loads(line) for line in rt.log.path.read_text().splitlines()] if rt.log.path.exists() else []
+                for e in backlog(records, last_seq if last_run == run else "", tail):
+                    yield f"id: {run}:{e['seq']}\ndata: {json.dumps(e)}\n\n"
                 while True:
                     try:
                         e = await asyncio.wait_for(q.get(), timeout=15)
-                        yield f"data: {json.dumps(e)}\n\n"
+                        yield f"id: {run}:{e['seq']}\ndata: {json.dumps(e)}\n\n"
                     except asyncio.TimeoutError:
                         yield ": ping\n\n"
             finally:
@@ -658,7 +676,7 @@ async function asks(){try{const box=$('#asks');if(box.contains(document.activeEl
    else{const b=el('button','btn act','Answer'),rep=el('div','reply'),t=el('textarea'),send=el('button','btn primary');rep.hidden=true;t.rows=2;t.id='answer-'+e.credential;t.placeholder='What you did or decided, e.g. "fixed the worker config, go ahead"';
     send.append(ic('send'),document.createTextNode('Send answer'));b.onclick=()=>{rep.hidden=!rep.hidden;r.classList.toggle('open',!rep.hidden);if(!rep.hidden)t.focus()};
     send.onclick=async()=>{if(!t.value.trim())return;send.disabled=true;await fetch('/v1/escalations/'+encodeURIComponent(e.credential)+'/answer',
-     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:t.value.trim()})});box.replaceChildren()};rep.append(t,send);r.append(b,rep)}
+     {method:'POST',headers:{'Content-Type':'application/json','X-Halflife-Client':'dashboard'},body:JSON.stringify({note:t.value.trim()})});box.replaceChildren()};rep.append(t,send);r.append(b,rep)}
    c.append(r)}box.append(h,c)}}catch(err){}setTimeout(asks,3000)}
 asks();route();setInterval(()=>{if(!document.hidden&&!SNAP)refresh()},5000);
 </script></body></html>"""

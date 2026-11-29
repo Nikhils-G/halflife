@@ -456,10 +456,15 @@ def test_api_public_demo_is_never_open_and_operator_actions_need_the_token(tmp_p
     assert c.post("/v1/escalations/orders-db/answer", json={"note": "go"}).status_code == 401
     c = _api(tmp_path, monkeypatch, public=True, HALFLIFE_API_TOKEN="tok")
     bearer = {"Authorization": "Bearer tok"}
+    (tmp_path / "oncall").mkdir()
+    (tmp_path / "oncall" / "queue.jsonl").write_text(json.dumps({"ts": 1.0, "credential": "orders-db", "question": "?"}) + "\n")
     assert c.post("/v1/escalations/orders-db/answer", json={"note": "fixed it"}, headers=bearer).status_code == 200
     answer = json.loads((tmp_path / "oncall" / "answers.jsonl").read_text())
     assert answer["credential"] == "orders-db" and answer["note"] == "fixed it"
+    # a double submit cannot start two resume runs: the question is answered now
+    assert c.post("/v1/escalations/orders-db/answer", json={"note": "again"}, headers=bearer).status_code == 409
     assert c.post("/v1/escalations/prod-root/answer", json={"note": "x"}, headers=bearer).status_code == 404
+    assert c.post("/v1/escalations/orders-db/answer", json={"note": ""}, headers=bearer).json()["detail"].startswith("note")
 
 
 def test_api_gitleaks_report_incidents_health_and_metrics(tmp_path, monkeypatch):
@@ -626,7 +631,10 @@ def test_the_stop_button_really_pulls_the_kill_switch(tmp_path):
     r = TestClient(create_app({"rt": rt})).post("/stop")
     assert r.status_code == 200 and r.json()["stopped"] is True
     assert kill.killed and events == ["kill.engaged"]
-    assert TestClient(create_app({"rt": rt})).post("/v1/stop").json() == {"stopped": True, "already": True}
+    # with no token configured, operator actions need a header another web page cannot send
+    assert TestClient(create_app({"rt": rt})).post("/v1/stop").status_code == 401
+    ours = {"X-Halflife-Client": "dashboard"}
+    assert TestClient(create_app({"rt": rt})).post("/v1/stop", headers=ours).json() == {"stopped": True, "already": True}
 
 
 def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
@@ -637,7 +645,9 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
     c = TestClient(create_app({"rt": None}))
     spec = c.get("/openapi.json").json()
     assert set(spec["paths"]) == {"/v1/findings", "/v1/incidents", "/v1/incidents/{incident_id}", "/v1/credentials",
-                                  "/v1/escalations", "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
+                                  "/v1/incidents/{incident_id}/trace", "/v1/overview", "/v1/services", "/v1/events",
+                                  "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
+                                  "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
                                   "/metrics", "/stream"}  # the dashboard's own endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]
@@ -665,3 +675,84 @@ def test_an_intruder_using_a_service_name_cannot_make_us_censor_that_name(monkey
     out = asyncio.run(Engine.t_live_sessions(fake, "orders-db"))
     assert {s.get("claims_to_be") for s in out["sessions"]} == {"worker", "PAYLOAD-77X"}  # both are shown as claims
     assert fake.untrusted == {"PAYLOAD-77X"}  # only the unknown name is stripped from what we send out
+
+
+def _watcher(tmp_path, monkeypatch, public=False):
+    """A dashboard over a real audit log in a temp folder, with two incidents on file."""
+    from types import SimpleNamespace as NS
+
+    from halflife import api, sandbox
+
+    log = EventLog("w", root=tmp_path)
+    log.emit("trigger", source_id="ci-1", message="Scanner alert: ...")
+    log.emit("run.start")
+    log.emit("policy.decision", tool="revoke", verdict="block", rule="revoke.old_key_still_in_use")
+    log.emit("tool.blocked", tool="revoke", rule="revoke.old_key_still_in_use")
+    log.emit("run.finish", cost_inr=0.5)
+    log.emit("trigger", source_id="ticket-2", message="New item ...")
+    store = NS(current_version=lambda c: 2, read=lambda c, v: {"revoked": v == 1})
+    rt = NS(log=log, kill=NS(killed=False), store=store, engine=NS(policy=NS(active={}, escalated=set())))
+    leak = None
+    if public:
+        leak = lambda: {}  # noqa: E731
+        leak.busy = lambda: True
+    monkeypatch.setattr(api, "SANDBOX", tmp_path)
+    monkeypatch.setattr(api, "RUNS", tmp_path)
+    monkeypatch.setattr(sandbox, "SERVICES", {"cron": "http://127.0.0.1:1"})  # nothing listens there
+    for k in ("HALFLIFE_WEBHOOK_SECRET", "HALFLIFE_API_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    (tmp_path / "tracker").mkdir()
+    for n, sev, ttr, extra in ((1, "breach", 28, {"revoked_at": 5.0, "leaked_key": "orders-db@v1", "run": "w", "seq_start": 2}),
+                               (2, "none", None, {})):
+        (tmp_path / "tracker" / f"INC-00{n}.json").write_text(json.dumps(
+            {"id": f"INC-00{n}", "severity": sev, "time_to_revoke_s": ttr, "detected_at": 1.0, "filed_at": 2.0, **extra}))
+        (tmp_path / "tracker" / f"INC-00{n}.md").write_text("# report")
+    from fastapi.testclient import TestClient
+
+    from halflife import monitor
+    return TestClient(monitor.create_app({"rt": rt}, leak=leak))
+
+
+def test_api_session_tells_the_dashboard_what_this_visitor_may_do(tmp_path, monkeypatch):
+    local = _watcher(tmp_path / "a", monkeypatch).get("/v1/session").json()
+    assert local == {"public": False, "can_stop": True, "can_answer": True, "can_leak": False, "needs_token": False,
+                     "demo_busy": False}
+    demo = _watcher(tmp_path / "b", monkeypatch, public=True).get("/v1/session").json()
+    assert demo["can_leak"] and demo["demo_busy"] and not demo["can_stop"] and not demo["can_answer"]
+
+
+def test_api_overview_incident_list_and_status_come_from_the_server(tmp_path, monkeypatch):
+    c = _watcher(tmp_path, monkeypatch)
+    o = c.get("/v1/overview").json()
+    assert o["incidents"] == {"total": 2, "breach": 1, "exposure": 0, "none": 1}
+    assert o["time_to_revoke_s"] == {"count": 1, "median": 28, "fastest": 28, "slowest": 28}
+    assert o["keys_revoked"] == 2 and o["policy_blocks"] == 1 and o["model_spend_inr"] == 0.5 and o["waiting"] == 0
+    rows = c.get("/v1/incidents").json()
+    assert [(r["id"], r["status"], r["detected_at"]) for r in rows] == [("INC-002", "no_action", 1.0), ("INC-001", "fixed", 1.0)]
+    assert [r["id"] for r in c.get("/v1/incidents?severity=breach").json()] == ["INC-001"]
+    assert [r["id"] for r in c.get("/v1/incidents?limit=1").json()] == ["INC-002"]
+    assert [r["id"] for r in c.get("/v1/incidents?before=INC-002").json()] == ["INC-001"]
+
+
+def test_api_events_audit_policy_trace_and_services(tmp_path, monkeypatch):
+    c = _watcher(tmp_path, monkeypatch)
+    assert [e["seq"] for e in c.get("/v1/events?after=4").json()] == [5, 6]
+    assert [e["seq"] for e in c.get("/v1/events?before=3").json()] == [1, 2]
+    assert [e["seq"] for e in c.get("/v1/events?limit=2").json()] == [5, 6]  # the newest when no cursor is given
+    audit = c.get("/v1/audit").json()
+    assert audit["ok"] and audit["records"] == 6 and audit["run"] == "w"
+    rules = {r["rule"]: r for r in c.get("/v1/policy").json()}
+    assert rules["revoke.old_key_still_in_use"]["blocked"] == 1 and rules["kill.engaged"]["blocked"] == 0
+    assert all(r["description"] for r in rules.values())
+    trace = [json.loads(line) for line in c.get("/v1/incidents/INC-001/trace").text.splitlines()]
+    assert [e["type"] for e in trace] == ["trigger", "run.start", "policy.decision", "tool.blocked", "run.finish"]
+    assert c.get("/v1/services").json() == [{"service": "cron", "ok": False, "keys": [], "errors": ["unreachable: ConnectError"]}]
+
+
+def test_stream_backlog_resumes_or_starts_at_an_incident():
+    from halflife.monitor import backlog
+
+    records = [{"seq": n, "type": "trigger" if n in (1, 6) else "tool.done"} for n in range(1, 11)]
+    assert [e["seq"] for e in backlog(records, "8", 600)] == [9, 10]  # a reconnect gets only what it missed
+    assert len(backlog(records, "", 600)) == 10
+    assert [e["seq"] for e in backlog(records, "", 3)][0] == 6  # a long history starts at an alert, never mid-incident

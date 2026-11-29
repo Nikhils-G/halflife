@@ -12,6 +12,27 @@ ROTATION_STEPS = {"roll_consumer", "rollback_consumer", "revoke"}
 OUTBOUND_TEXT = {"file_incident": ("title", "summary"), "notify_owner": ("message",), "escalate": ("question",)}
 MAX_ROTATIONS_PER_HOUR = 3
 
+# Every rule that can refuse or redirect an action, in plain words: the API and the dashboard read them from here.
+RULES = {
+    "kill.engaged": "Stop was pressed: every action is refused",
+    "tools.unknown": "The model asked for a tool that does not exist",
+    "args.invalid": "Malformed or oversized arguments",
+    "inventory.unknown_credential": "Not a credential Halflife manages",
+    "tier.superuser_escalate_only": "Superuser credentials are for humans only: escalated, never rotated",
+    "escalated.awaiting_human": "A human was asked about this credential: nothing moves until they answer",
+    "evidence.missing_or_invalid": "No signed scanner evidence: a claim in a ticket cannot start a rotation",
+    "evidence.wrong_credential": "The evidence is about a different credential",
+    "evidence.stale_version": "The evidence names a key that is already replaced",
+    "blast_radius.one_at_a_time": "Another rotation is still open: one credential at a time",
+    "order.already_rotating": "This credential already has a rotation in progress",
+    "order.rotation_in_progress_found": "A rotation left open (for example by a crash) must be resumed, not restarted",
+    "order.prepare_rotation_first": "No new key exists yet: a rotation must be prepared first",
+    "rate.max_rotations_per_hour": f"More than {MAX_ROTATIONS_PER_HOUR} rotations in one hour",
+    "revoke.old_key_still_in_use": "One of our services still uses the old key: revoking it would cause an outage",
+    "egress.secret_in_outbound": "The message contained a secret value",
+    "egress.untrusted_code_removed": "A code or link copied from untrusted text was removed before sending",
+}
+
 
 @dataclass
 class Decision:
