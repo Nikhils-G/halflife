@@ -84,6 +84,7 @@ test('the incident page shows the run counted from the audit log', async ({ page
   await expect(score).toContainText('Run without a human');
   await expect(score).toContainText('human touches');
   await expect(score).toContainText('12');
+  await expect(page.getByRole('link', { name: 'Download report' })).toHaveAttribute('download', 'INC-001.md');
 });
 
 test('the since-launch ledger shows on Overview and History', async ({ page }) => {

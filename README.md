@@ -25,6 +25,7 @@ Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-2
 | Check every claim on this page that needs no model key, in one table | `uv run halflife judge` | ~8 min, no key, ₹0 |
 | See the real model do it | put a key in `.env`, then `uv run halflife demo --mode live` | ~5 min, about ₹2.5 |
 | Read what the agent decided, and why, call by call | `uv run halflife replay traces/demo-full-story.jsonl` | seconds |
+| Get an incident as a report for security or compliance (proof, policy decisions, scorecard, chain hash) | `uv run halflife export INC-001` after a run, or *Download report* on the incident page | seconds |
 
 Setup is in [Quickstart](#quickstart-about-5-minutes-no-api-key-needed): Docker and uv, nothing else.
 

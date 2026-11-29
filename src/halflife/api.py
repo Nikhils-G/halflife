@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from . import sandbox
 from .events import RUNS, verify
 from .incidents import RUN_END, scorecard
+from .incidents import report as incident_report_md
 from .ingest import from_report
 from .ledger import entries as ledger_entries, summary as ledger_summary
 from .safety.policy import RULES
@@ -503,6 +504,18 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
         return "\n".join(json.dumps(e, sort_keys=True) for e in _incident_events(json.loads(path.read_text()))) + "\n"
+
+    @api.get("/incidents/{incident_id}/report.md", response_class=PlainTextResponse, tags=["Incidents"],
+             summary="Download an incident report", responses={404: {"description": "No such incident"}})
+    async def incident_report(incident_id: str) -> PlainTextResponse:
+        """The incident as a Markdown document for security and compliance: summary, timeline, remediation proof, who
+        used the key, the policy decisions, the scorecard and the hash of its last audit record."""
+        path = SANDBOX / "tracker" / f"{incident_id}.json"
+        if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
+            raise HTTPException(404, "no such incident")
+        d = json.loads(path.read_text())
+        return PlainTextResponse(incident_report_md(d, _incident_events(d)), media_type="text/markdown; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="{incident_id}.md"'})
 
     @api.get("/ledger", response_model=Ledger, tags=["Incidents"], summary="Every incident since launch")
     async def ledger(limit: int = 50, before: int | None = None) -> dict:

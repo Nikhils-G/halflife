@@ -175,3 +175,42 @@ def render(inc: str, title: str, summary: str, facts: dict) -> str:
     lines += ["", "| Time | What happened |", "| --- | --- |"]
     lines += [f"| {t['at']} | {t['what']} |" for t in facts["timeline"]]
     return "\n".join(lines) + "\n"
+
+
+def report(d: dict, events: list[dict]) -> str:
+    """The incident as a document for security and compliance leads: the filed report, then the remediation proof,
+    the policy decisions, the scorecard and the hash that pins it all to the audit log. Everything after the
+    summary is computed by code from the stored facts and the audit records, never written by the model."""
+    facts = {"severity": "none", "time_to_revoke_s": None, "outsiders": {}, "timeline": [], **d}
+    when = lambda ts: time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(ts)) if ts else "–"  # noqa: E731
+    yes = lambda v: "yes" if v is True else "no" if v is False else "not checked"  # noqa: E731
+    lines = [render(d.get("id") or "INC", d.get("title") or "", d.get("summary") or "", facts).rstrip("\n"), "",
+             "## Remediation proof", "",
+             f"- Leaked key: {d.get('leaked_key') or 'no managed key'}" + (f" (source {d['source']})" if d.get("source") else ""),
+             f"- New key issued: {d.get('new_key') or 'no'}",
+             f"- Services moved to it, each health-checked: {', '.join(d.get('moved') or []) or 'none'}",
+             f"- Old key revoked: {when(d.get('revoked_at'))}",
+             f"- Proven dead (a login with the old key refused): {yes(d.get('proved_dead'))}",
+             f"- Leaking source scrubbed: {', '.join(d.get('scrubbed') or []) or 'no'}",
+             f"- Outside clients that used the key: {', '.join(facts['outsiders']) or 'none, only our own services'}",
+             "", "## Policy decisions that refused or redirected an action", ""]
+    decided = [e["data"] for e in events if e["type"] == "policy.decision" and e["data"].get("verdict") != "allow"]
+    lines += (["| Action | Verdict | Rule | Detail |", "| --- | --- | --- | --- |"]
+              + [f"| {x.get('tool')} | {x.get('verdict')} | `{x.get('rule')}` | {str(x.get('detail', '')).replace('|', '/')} |"
+                 for x in decided] if decided else ["None: every action was allowed."])
+    s = scorecard(events) if events else None
+    lines += ["", "## Scorecard (counted from the audit log)", ""]
+    if s:
+        names = [("human_touches", "Human touches"), ("actions", "Actions"), ("model_decisions", "Model decisions"),
+                 ("retries", "Retries"), ("fallbacks", "Model fallbacks"), ("rollbacks", "Rollbacks"),
+                 ("escalations", "Escalations"), ("policy_blocks", "Policy blocks"),
+                 ("seconds_to_revoke", "Seconds from alert to revoke"), ("cost_inr", "Model cost (INR)")]
+        lines += ["| Measure | Value |", "| --- | --- |"] + [f"| {label} | {'–' if s[k] is None else s[k]} |" for k, label in names]
+    else:
+        lines.append("The audit records of this run are no longer on disk.")
+    lines += ["", "## Audit chain", ""]
+    if events:
+        lines.append(f"{len(events)} hash-chained records (seq {events[0]['seq']} to {events[-1]['seq']}) of run "
+                     f"`{events[-1].get('run')}`. Last record hash: `{events[-1].get('hash')}`. Each record hashes the one "
+                     f"before it; `uv run halflife replay .sandbox/runs/{events[-1].get('run')}.jsonl` verifies the chain.")
+    return "\n".join(lines) + "\n"

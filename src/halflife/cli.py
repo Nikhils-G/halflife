@@ -527,6 +527,9 @@ def main() -> None:
     r.add_argument("scenario", choices=SCENARIOS)
     r.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     r.add_argument("--no-reset", action="store_true")
+    ex = sub.add_parser("export", help="write an incident's report (Markdown) from its facts and audit records")
+    ex.add_argument("incident", help="an incident id, such as INC-001")
+    ex.add_argument("--out", help="write to this file instead of printing")
     rp = sub.add_parser("replay", help="verify a trace's hash chain and print its timeline")
     rp.add_argument("run_id", help="a run id from .sandbox/runs, or a trace file such as traces/kill-switch.jsonl")
     d = sub.add_parser("demo", help="the full story, unattended, with the live monitor on :8808")
@@ -594,6 +597,21 @@ def main() -> None:
         return
     if a.cmd == "chaos":
         asyncio.run(inject(a.kind))
+        return
+    if a.cmd == "export":
+        import re
+
+        from .api import _incident_events
+        found = SANDBOX / "tracker" / f"{a.incident}.json"
+        if not re.fullmatch(r"INC-\d{3,6}", a.incident) or not found.exists():
+            raise SystemExit(f"no such incident: {a.incident} (incidents are in {SANDBOX / 'tracker'})")
+        d = json.loads(found.read_text())
+        text = incidents.report(d, _incident_events(d))
+        if a.out:
+            Path(a.out).write_text(text)
+            print(f"wrote {a.out}")
+        else:
+            print(text, end="")
         return
     if a.cmd == "resolve":
         resolve(a.credential, a.note)

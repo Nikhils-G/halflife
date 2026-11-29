@@ -112,7 +112,9 @@ export function incident(ctx, id) {
       render: (a) => h('div', { class: 'row', style: 'grid-template-columns:auto minmax(0,1fr) auto' },
         a.ok ? status('good', 'check', 'Chain intact') : status('critical', 'x', 'Chain broken'),
         h('span', { class: 'muted truncate', text: `${plural(a.records, 'record')} in this run, each hashing the one before it. ${a.detail}.` }),
-        h('a', { class: 'btn', href: `/v1/incidents/${incidentId}/trace`, download: `${incidentId}.jsonl` }, icon('download'), 'Download records')),
+        h('span', { class: 'form-actions' },
+          h('a', { class: 'btn', href: `/v1/incidents/${incidentId}/report.md`, download: `${incidentId}.md` }, icon('file'), 'Download report'),
+          h('a', { class: 'btn', href: `/v1/incidents/${incidentId}/trace`, download: `${incidentId}.jsonl` }, icon('download'), 'Download records'))),
     }) });
     return h('section', { class: 'section', 'aria-labelledby': 'h-audit' },
       h('header', null, h('h2', { id: 'h-audit', text: 'Audit trail' }), h('span', { class: 'aside', text: 'the records this page was built from' })), line);

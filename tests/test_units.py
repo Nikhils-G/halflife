@@ -658,7 +658,8 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/incidents/{incident_id}/trace", "/v1/overview", "/v1/services", "/v1/events",
                                   "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
-                                  "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace"}  # the dashboard's own
+                                  "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace",
+                                  "/v1/incidents/{incident_id}/report.md"}  # the dashboard's own
     # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]
@@ -956,3 +957,21 @@ def test_a_mode_typo_stops_halflife_instead_of_meaning_autonomous(tmp_path, monk
         importlib.reload(config)
     monkeypatch.delenv("HALFLIFE_CONFIG")
     importlib.reload(config)
+
+
+def test_incident_report_numbers_come_from_the_audit_log():
+    from pathlib import Path
+
+    from halflife import incidents
+
+    trace = [json.loads(line) for line in (Path(__file__).parents[1] / "traces" / "demo-full-story.jsonl").read_text().splitlines()]
+    runs = incidents.runs(trace)
+    facts = incidents.finalise(incidents.project(runs[0]))
+    text = incidents.report({**facts, "id": "INC-001", "title": "orders-db leaked in CI", "summary": "s"}, runs[0])
+    score = incidents.scorecard(runs[0])
+    for label, key in (("Actions", "actions"), ("Model decisions", "model_decisions"), ("Human touches", "human_touches"),
+                       ("Seconds from alert to revoke", "seconds_to_revoke")):
+        assert f"| {label} | {score[key]} |" in text
+    assert runs[0][-1]["hash"] in text and "Proven dead (a login with the old key refused): yes" in text
+    blocked = incidents.report({"id": "INC-004", "title": "t", "summary": "s"}, runs[3])
+    assert blocked.count("`blast_radius.one_at_a_time`") == 2  # the two refused rotations, from the policy decisions
