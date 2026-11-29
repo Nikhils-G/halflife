@@ -57,7 +57,8 @@ def create_app(rt_holder: dict, leak=None) -> FastAPI:
         rt.log.emit("kill.engaged", cancelled_tasks=n, reason=rt.kill.reason)
         return {"stopped": True, "cancelled_tasks": n}
 
-    api.install(app, rt_holder, public=leak is not None, stop=pull_stop, busy=getattr(leak, "busy", None))
+    api.install(app, rt_holder, public=leak is not None, stop=pull_stop, busy=getattr(leak, "busy", None),
+                paused=getattr(leak, "paused", None))
 
     @app.post("/leak", include_in_schema=False)
     async def leak_a_key():

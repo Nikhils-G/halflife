@@ -258,6 +258,30 @@ def retry_trigger(rt: Runtime, source_id: str) -> str | None:
     return None
 
 
+class DailyBudget:
+    """Model spend per UTC day (HALFLIFE_DAILY_BUDGET_INR; unset or 0 = no cap). For a public demo: a visitor
+    pressing Leak a key again and again cannot run up the bill. New items wait, unhandled, until the day changes."""
+
+    def __init__(self, cap: float, saved: dict | None = None):
+        self.cap, self.day, self.inr, self.noted = cap, (saved or {}).get("day", ""), (saved or {}).get("inr", 0.0), False
+
+    def _roll(self, today: str | None = None) -> None:
+        today = today or time.strftime("%Y-%m-%d", time.gmtime())
+        if self.day != today:
+            self.day, self.inr, self.noted = today, 0.0, False
+
+    def add(self, inr: float, today: str | None = None) -> None:
+        self._roll(today)
+        self.inr += inr
+
+    def used_up(self, today: str | None = None) -> bool:
+        self._roll(today)
+        return bool(self.cap) and self.inr >= self.cap
+
+    def state(self) -> dict:
+        return {"day": self.day, "inr": round(self.inr, 4)}
+
+
 async def watch(mode: str, interval: float, public: bool = False, port: int = MONITOR_PORT) -> None:
     """Leave it running: watch sources and scanner reports, act on new items, retry blocked ones."""
     import uvicorn
@@ -268,17 +292,30 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     rt = Runtime(f"watch-{time.strftime('%Y%m%d-%H%M%S')}")
     busy = {"handling": False, "at": 0.0}  # public demo: one incident at a time
 
+    budget = DailyBudget(float(os.environ.get("HALFLIFE_DAILY_BUDGET_INR") or 0))
+
     def is_busy() -> bool:
         return busy["handling"] or time.time() - busy["at"] < 60  # 60 s: an injected item not picked up yet
 
+    def paused() -> str:
+        """Why the public demo takes no new incident right now, in words for the visitor ("" = it does)."""
+        if rt.kill.killed:
+            return "Stopped by the operator. The demo restarts by itself within about a minute."
+        if budget.used_up():
+            return f"Today's demo budget (₹{budget.cap:g} of model calls) is used up. It resets at 05:30 IST."
+        return ""
+
     def leak() -> dict:
+        if paused():
+            return {"busy": paused()}
         if is_busy():
-            return {"busy": "the agent is still on the last incident; try again when it finishes"}
+            return {"busy": "The agent is still on the last incident. Watch it under Activity, then leak another."}
         kind = random.choice(PUBLIC_INCIDENTS + (["leak-github"] if github.configured() else []))
         CHAOS[kind](rt.store)
         busy["at"] = time.time()
         return {"injected": kind}
     leak.busy = is_busy
+    leak.paused = paused
     server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None), host="127.0.0.1",
                                            port=port, log_level="warning"))
     serving = asyncio.create_task(server.serve())
@@ -297,6 +334,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         rt.engine.policy.rotation_times = saved["rotation_times"]
         rt.engine.policy.escalated = set(saved["escalated"])
         gh_seen = set(saved.get("github_runs", []))
+        budget = DailyBudget(budget.cap, saved.get("budget"))  # a restart does not reset the day's spend
         restored = 0
         for d in saved["evidence"]:  # evidence read back from disk is trusted only if its signature checks
             ev = Evidence(**d)
@@ -323,7 +361,8 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
                                    "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
                                    "escalated": sorted(rt.engine.policy.escalated), "github_runs": sorted(gh_seen),
-                                   "evidence": [asdict(e) for e in rt.scanner.evidence.values()]}))
+                                   "evidence": [asdict(e) for e in rt.scanner.evidence.values()],
+                                   "budget": budget.state()}))
         os.replace(tmp, state_path)
     print(f"\n  Watching {sources} and {inbox} every {interval:g}s.  Monitor: http://127.0.0.1:{port}\n"
           f"  Try `uv run halflife chaos leak-chat` in another terminal.  Ctrl+C or STOP to end.\n")
@@ -333,9 +372,9 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     async def handle(message: str, source_id: str | None, kind: str | None) -> None:
         rt.engine.blocks, rt.engine.redacted = [], set()
         busy["handling"], busy["at"] = True, 0.0
+        llm = LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log)
         try:
-            await run_agent(rt.engine, LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log), message,
-                            rt.log, source_id)
+            await run_agent(rt.engine, llm, message, rt.log, source_id)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # one bad item must not end the watch: clean up, tell a human, keep going
@@ -343,6 +382,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             await rt.engine.cleanup()
             await rt.engine._page_human(f"Halflife failed while handling {source_id or 'a resume'}: "
                                         f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
+        budget.add(llm.cost_inr)
         for sid in rt.engine.redacted:  # our own redaction is not a new incident
             for p in sources.glob(f"*/{sid}.*"):
                 seen[p] = p.stat().st_mtime
@@ -366,6 +406,13 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             await handle(msg, sid, kind)
         gh_polled = 0.0
         while not rt.kill.killed:
+            if budget.used_up():  # nothing new runs today; items stay unhandled, not dropped, until the day changes
+                if not budget.noted:
+                    budget.noted = True
+                    rt.log.emit("watch.budget_exhausted", spent_inr=round(budget.inr, 2), cap_inr=budget.cap)
+                save()
+                await asyncio.sleep(interval)
+                continue
             if github.configured() and time.monotonic() - gh_polled >= 15:  # each new run's log lands in sources/ci
                 gh_polled = time.monotonic()
                 try:
@@ -416,6 +463,9 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             raise
     if rt.kill.killed:
         await rt.engine.cleanup()
+        if public:  # visitors see "Stopped" for a minute, then systemd starts a fresh watcher (exit code below)
+            rt.log.emit("watch.restarting", after_s=60)
+            await asyncio.sleep(60)
     ok, n, _ = verify(rt.log.path)
     print(f"\n  stopped. trace: {rt.log.path}  ({n} records, chain {'intact' if ok else 'BROKEN'})")
     server.should_exit = True
@@ -423,6 +473,8 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     rt.stop_background()
     printer.cancel()
     await rt.engine.http.aclose()
+    if public and rt.kill.killed:
+        raise SystemExit(75)  # non-zero, so systemd's Restart=on-failure brings the public demo back
 
 
 async def _drain(q: asyncio.Queue):

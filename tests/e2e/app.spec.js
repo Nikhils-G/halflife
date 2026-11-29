@@ -169,6 +169,14 @@ test('the public demo offers Leak a key and never Stop or Answer', async ({ page
   await expect(page.getByText('The operator holds Stop on the public demo')).toBeVisible();
 });
 
+test('a paused public demo says why, and Leak a key waits', async ({ page }) => {
+  const why = "Today's demo budget (₹100 of model calls) is used up. It resets at 05:30 IST.";
+  await mock(page, { '/v1/session': { public: true, can_stop: false, can_answer: false, can_leak: true, needs_token: false, demo_busy: false, demo_paused: why } });
+  await page.goto('/?snapshot#/');
+  await expect(page.locator('#banners')).toContainText(why);
+  await expect(page.getByRole('button', { name: 'Leak a key' })).toBeDisabled();
+});
+
 test('keyboard only: skip link, navigation, a row to its incident, an action to its record and back', async ({ page }) => {
   await mock(page);
   await page.goto('/?snapshot#/');

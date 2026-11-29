@@ -415,7 +415,8 @@ def test_public_demo_gives_visitors_a_leak_button_and_no_stop():
     assert public.post("/v1/stop", headers=ours).status_code == 401  # visitors can't stop the operator's demo
     assert public.post("/leak").json() == {"injected": "leak-chat"} and pressed == [1]
     assert public.get("/v1/session").json() | {"demo_busy": False} == {
-        "public": True, "can_leak": True, "can_stop": False, "can_answer": False, "needs_token": False, "demo_busy": False}
+        "public": True, "can_leak": True, "can_stop": False, "can_answer": False, "needs_token": False, "demo_busy": False,
+        "demo_paused": None}
     assert TestClient(create_app({"rt": None})).post("/leak").status_code == 404  # no leak button outside the demo
 
 
@@ -724,7 +725,7 @@ def _watcher(tmp_path, monkeypatch, public=False):
 def test_api_session_tells_the_dashboard_what_this_visitor_may_do(tmp_path, monkeypatch):
     local = _watcher(tmp_path / "a", monkeypatch).get("/v1/session").json()
     assert local == {"public": False, "can_stop": True, "can_answer": True, "can_leak": False, "needs_token": False,
-                     "demo_busy": False}
+                     "demo_busy": False, "demo_paused": None}
     demo = _watcher(tmp_path / "b", monkeypatch, public=True).get("/v1/session").json()
     assert demo["can_leak"] and demo["demo_busy"] and not demo["can_stop"] and not demo["can_answer"]
 
@@ -791,3 +792,30 @@ def test_the_dashboard_is_served_with_a_policy_that_allows_only_its_own_files(tm
     assert not re.search(r"<script(?![^>]*\bsrc=)|\sstyle=|\son\w+=|https?://(?!feathericons\.com)", page.text)
     assert c.get("/../monitor.py").status_code == 404 and c.get("/monitor.py").status_code == 404
     assert c.get("/v1/session").headers["content-type"] == "application/json"  # the API still answers under the mount
+
+
+def test_daily_budget_caps_a_day_of_model_spend():
+    from halflife.cli import DailyBudget
+
+    b = DailyBudget(1.0)
+    b.add(0.7, today="2026-11-29")
+    assert not b.used_up(today="2026-11-29")
+    b.add(0.4, today="2026-11-29")
+    assert b.used_up(today="2026-11-29")
+    assert not b.used_up(today="2026-11-30")  # a new day starts from zero
+    assert DailyBudget(0).used_up() is False  # no cap unless one is set
+    assert DailyBudget(1.0, {"day": "2026-11-29", "inr": 1.2}).used_up(today="2026-11-29")  # a restart keeps the spend
+
+
+def test_a_paused_public_demo_says_why():
+    from fastapi.testclient import TestClient
+
+    from halflife.monitor import create_app
+
+    def leak():
+        return {"busy": leak.paused()}
+    leak.busy = lambda: False
+    leak.paused = lambda: "Today's demo budget (₹100 of model calls) is used up. It resets at 05:30 IST."
+    c = TestClient(create_app({"rt": None}, leak=leak))
+    assert c.get("/v1/session").json()["demo_paused"].startswith("Today's demo budget")
+    assert c.post("/leak").json()["busy"].startswith("Today's demo budget")

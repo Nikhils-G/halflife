@@ -224,6 +224,8 @@ class Session(BaseModel):
     can_leak: bool
     needs_token: bool = Field(description="Stop and Answer need the operator token (`Authorization: Bearer ...`).")
     demo_busy: bool = Field(description="The public demo is handling an incident: Leak a key will be refused.")
+    demo_paused: str | None = Field(None, description="Why the public demo takes no new incident right now "
+                                                      "(stopped, or the day's model budget is used up), in words.")
 
 
 class Overview(BaseModel):
@@ -340,7 +342,7 @@ def _authorize(request: Request, body: bytes, public: bool, token_only: bool) ->
     raise HTTPException(401, "missing or invalid credentials")
 
 
-def routers(rt_holder: dict, public: bool, stop, busy=None) -> list[APIRouter]:
+def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list[APIRouter]:
     """The /v1 API and the ops endpoints. stop() pulls the kill switch; busy() says the public demo is occupied."""
     api, ops = APIRouter(prefix="/v1"), APIRouter()
     http = httpx.AsyncClient(timeout=3)
@@ -350,7 +352,7 @@ def routers(rt_holder: dict, public: bool, stop, busy=None) -> list[APIRouter]:
         """Which actions exist for whoever is looking: the dashboard shows only what will work."""
         return {"public": public, "can_stop": not public, "can_answer": not public, "can_leak": public,
                 "needs_token": not public and bool(os.environ.get("HALFLIFE_API_TOKEN")),
-                "demo_busy": bool(busy and busy())}
+                "demo_busy": bool(busy and busy()), "demo_paused": (paused() or None) if paused else None}
 
     @api.get("/overview", response_model=Overview, tags=["Incidents"], summary="The numbers at a glance")
     async def overview() -> dict:
@@ -598,9 +600,9 @@ REFERENCE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   showToolbar: 'never', agent: {disabled: true}})</script></body></html>"""
 
 
-def install(app: FastAPI, rt_holder: dict, public: bool, stop, busy=None) -> None:
+def install(app: FastAPI, rt_holder: dict, public: bool, stop, busy=None, paused=None) -> None:
     """Mount the API on the dashboard's app, publish its OpenAPI document and the reference page at /docs."""
-    for r in routers(rt_holder, public, stop, busy):
+    for r in routers(rt_holder, public, stop, busy, paused):
         app.include_router(r)
 
     @app.exception_handler(RequestValidationError)

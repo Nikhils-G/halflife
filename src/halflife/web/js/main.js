@@ -108,7 +108,7 @@ async function leak(/** @type {HTMLButtonElement} */ button) {
   button.disabled = true;
   try {
     const r = await api.leak();
-    banner('leak', r.busy ? 'The agent is still on the last incident: watch it here, then leak another.' : '');
+    banner('leak', r.busy || '');
     location.hash = '#/activity'; // either way, this is where it is happening
   } catch (err) {
     banner('leak', describe(err, 'the demo leak').body);
@@ -119,8 +119,8 @@ async function leak(/** @type {HTMLButtonElement} */ button) {
 function paintActions() {
   const box = $('#actions');
   if (session.can_leak) {
-    const b = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', disabled: session.demo_busy,
-      title: session.demo_busy ? 'The agent is handling an incident; one at a time' : 'Post a live key somewhere it should not be; the agent handles it alone' }, icon('zap'), 'Leak a key'));
+    const b = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', disabled: session.demo_busy || Boolean(session.demo_paused),
+      title: session.demo_paused || (session.demo_busy ? 'The agent is handling an incident; one at a time' : 'Post a live key somewhere it should not be; the agent handles it alone') }, icon('zap'), 'Leak a key'));
     b.addEventListener('click', () => leak(b));
     return replace(box, b);
   }
@@ -141,10 +141,10 @@ function banner(key, text) {
 // ---------------------------------------------------------------- start
 resource((s) => api.session(s), { every: snapshot ? 0 : 5000 }).subscribe((s) => {
   if (!s.data) return;
-  const { demo_busy: wasBusy, ...had } = session;
-  const { demo_busy: busy, ...has } = s.data;
+  const { demo_busy: wasBusy, demo_paused: wasPaused, ...had } = session;
+  const { demo_busy: busy, demo_paused: pausedNow, ...has } = s.data;
   session = s.data;
-  if (busy !== wasBusy) paintActions();
+  if (busy !== wasBusy || pausedNow !== wasPaused) { paintActions(); banner('paused', pausedNow || ''); }
   if (JSON.stringify(has) === JSON.stringify(had)) return; // what this visitor may do changed: redraw in place
   paintActions();
   banner('demo', session.public ? 'Live sandbox: every credential here is throwaway. Press Leak a key and watch the agent work with nobody at the keyboard.' : '');

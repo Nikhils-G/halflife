@@ -2,7 +2,7 @@
 // events in src/halflife/events.py; tests/web/store.test.js runs the reducer over real traces, so drift fails CI.
 
 /**
- * @typedef {{public: boolean, can_stop: boolean, can_answer: boolean, can_leak: boolean, needs_token: boolean, demo_busy: boolean}} Session
+ * @typedef {{public: boolean, can_stop: boolean, can_answer: boolean, can_leak: boolean, needs_token: boolean, demo_busy: boolean, demo_paused?: string|null}} Session
  * @typedef {{incidents: {total: number, breach: number, exposure: number, none: number},
  *   time_to_revoke_s: {count: number, median: number|null, fastest: number|null, slowest: number|null},
  *   keys_revoked: number, policy_blocks: number, model_spend_inr: number, waiting: number, killed: boolean}} Overview

@@ -9,6 +9,10 @@ x-consumer: &consumer
   volumes:
     - ./.sandbox/secrets:/run/secrets/halflife:ro
     - ./.sandbox/logs:/var/log/halflife
+  # caps, a few times the measured use (about 47 MiB each), so the sandbox can't starve a shared box
+  mem_limit: 160m
+  cpus: 0.5
+  pids_limit: 64
   depends_on:
     postgres: { condition: service_healthy }
     valkey: { condition: service_healthy }
@@ -25,6 +29,9 @@ services:
     # (set per role at bootstrap), so the rotator's ALTER ROLE ... PASSWORD never reaches a log
     command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on",
               "-c", "log_line_prefix=[%p] u=%u h=%h a=%a "]
+    mem_limit: 384m  # measured use about 35 MiB
+    cpus: 1.0
+    pids_limit: 128
     environment:
       POSTGRES_DB: shop
       POSTGRES_PASSWORD_FILE: /run/sandbox/postgres_super
@@ -40,6 +47,9 @@ services:
 
   valkey:
     image: valkey/valkey:8-alpine
+    mem_limit: 96m  # measured use about 4 MiB
+    cpus: 0.5
+    pids_limit: 64
     ports:
       - "127.0.0.1:16379:6379"
     healthcheck:

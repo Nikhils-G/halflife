@@ -9,6 +9,8 @@ Type=simple
 User=root
 WorkingDirectory=/opt/halflife
 # the monitor binds 127.0.0.1 only; Caddy is the only thing the internet talks to
+# public demo: at most ₹100 of model calls a day, however often visitors press Leak a key
+Environment=HALFLIFE_DAILY_BUDGET_INR=100
 ExecStart=/opt/halflife/.venv/bin/halflife watch --public --port 8009
 # a crash mid-rotation is resumed on restart: open rotations are rebuilt from the servers
 Restart=on-failure
