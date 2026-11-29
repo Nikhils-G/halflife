@@ -7,6 +7,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
+  expect: { timeout: 10000 }, // a busy CI runner can take longer than the 5 s default to repaint
   use: { baseURL: 'http://127.0.0.1:8811', trace: 'retain-on-failure' },
   webServer: { command: 'uv run python tests/e2e/serve.py', url: 'http://127.0.0.1:8811/', reuseExistingServer: !process.env.CI, timeout: 60000 },
 });

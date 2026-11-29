@@ -534,7 +534,8 @@ def test_the_bundled_config_describes_the_sandbox_exactly_as_before():
 
     assert sandbox.CREDENTIALS == {"orders-db": ("postgres", ("orders_a", "orders_b")),
                                    "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b"))}
-    assert sandbox.INVENTORY["orders-db"] == {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"]}
+    assert sandbox.INVENTORY["orders-db"] == {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"],
+                                              "mode": "autonomous"}
     assert sandbox.INVENTORY["postgres-superuser"]["tier"] == "superuser"  # never rotated: escalate only
     assert sandbox.SERVICES == {"storefront": "http://127.0.0.1:18081", "worker": "http://127.0.0.1:18082",
                                 "cron": "http://127.0.0.1:18083"}
@@ -899,3 +900,59 @@ def test_api_ledger_lists_newest_first_and_serves_kept_traces(tmp_path, monkeypa
     assert [r["incident"] for r in c.get(f"/v1/ledger?before={n}").json()["incidents"]] == ["INC-001"]
     assert '"source_id": "ci-1"' in c.get(f"/v1/ledger/{n}/trace").text
     assert c.get("/v1/ledger/999/trace").status_code == 404
+
+
+# ---------------------------------------------------------------- autonomy levels per tier
+def _moded(mode):
+    inv = {**INVENTORY, "orders-db": {"tier": "app", "mode": mode}}
+    return Policy(inv, FakeScanner(FakeEvidence("orders-db", 1)), FakeStore(), KillSwitch(), redact)
+
+
+def test_autonomous_mode_is_todays_behaviour():
+    p = _moded("autonomous")
+    assert p.check("prepare_rotation", {"credential": "orders-db", "evidence_id": "ev_1"}).verdict == "allow"
+    p.active["orders-db"] = {}
+    assert p.check("revoke", {"credential": "orders-db"}).verdict == "allow"
+
+
+def test_plan_mode_files_the_first_write_and_changes_nothing():
+    p = _moded("plan")
+    assert p.check("live_sessions", {"credential": "orders-db"}).verdict == "allow"  # reading is fine
+    first = p.check("prepare_rotation", {"credential": "orders-db", "evidence_id": "ev_1", "reason": "leaked"})
+    assert (first.verdict, first.rule) == ("escalate", "mode.plan") and "prepare_rotation" in first.detail
+    p.active["orders-db"] = {}  # even if something opened a rotation, nothing in plan mode moves
+    for tool in ("prepare_rotation", "roll_consumer", "revoke"):
+        d = p.check(tool, {"credential": "orders-db", "consumer": "worker", "evidence_id": "ev_1"})
+        assert (d.verdict, d.rule) == ("block", "mode.plan"), tool
+    assert p.check("file_incident", {"title": "plan", "summary": "what Halflife would do"}).verdict == "allow"
+    assert _moded("plan").check("prepare_rotation", {"credential": "orders-cache", "evidence_id": "ev_9"}).rule \
+        != "mode.plan"  # the mode is per credential tier
+
+
+def test_supervised_mode_waits_for_approval_only_on_the_revoke():
+    p = _moded("supervised")
+    assert p.check("prepare_rotation", {"credential": "orders-db", "evidence_id": "ev_1"}).verdict == "allow"
+    p.active["orders-db"] = {}
+    assert p.check("roll_consumer", {"credential": "orders-db", "consumer": "worker"}).verdict == "allow"
+    d = p.check("revoke", {"credential": "orders-db"})
+    assert (d.verdict, d.rule) == ("escalate", "mode.supervised")
+    p.approved.add("orders-db")  # on-call answered
+    assert p.check("revoke", {"credential": "orders-db"}).verdict == "allow"
+    del p.active["orders-db"]
+    p.check("prepare_rotation", {"credential": "orders-db", "evidence_id": "ev_1"})  # the next rotation...
+    p.active["orders-db"] = {}
+    assert p.check("revoke", {"credential": "orders-db"}).rule == "mode.supervised"  # ...needs its own approval
+
+
+def test_a_mode_typo_stops_halflife_instead_of_meaning_autonomous(tmp_path, monkeypatch):
+    import importlib
+
+    import halflife.config as config
+
+    bad = tmp_path / "halflife.toml"
+    bad.write_text('[tiers.app]\nmode = "autonomus"\n')
+    monkeypatch.setenv("HALFLIFE_CONFIG", str(bad))
+    with pytest.raises(SystemExit, match="plan, supervised or autonomous"):
+        importlib.reload(config)
+    monkeypatch.delenv("HALFLIFE_CONFIG")
+    importlib.reload(config)

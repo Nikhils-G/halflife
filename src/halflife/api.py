@@ -182,6 +182,9 @@ class Credential(BaseModel):
     versions: list[KeyVersion]
     rotating: bool = Field(description="A rotation is open: both keys work until the revoke.", examples=[False])
     waiting_for_human: bool = Field(description="Frozen until on-call answers.", examples=[False])
+    mode: str = Field("autonomous", description="How much Halflife may do alone for this tier: `plan` (files what it "
+                      "would do, changes nothing), `supervised` (the revoke waits for on-call) or `autonomous`.",
+                      examples=["autonomous"])
 
 
 class Escalation(BaseModel):
@@ -579,7 +582,7 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
                         "versions": [{"key": f"{cred}@v{v}", "revoked": bool(rt.store.read(cred, v).get("revoked"))}
                                      for v in range(1, cur + 1)],
                         "rotating": cred in rt.engine.policy.active,
-                        "waiting_for_human": cred in rt.engine.policy.escalated})
+                        "waiting_for_human": cred in rt.engine.policy.escalated, "mode": info.get("mode", "autonomous")})
         return out
 
     @api.get("/escalations", response_model=list[Escalation], tags=["On-call"], summary="List escalations")

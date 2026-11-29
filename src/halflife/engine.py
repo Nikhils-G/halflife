@@ -81,7 +81,8 @@ class Engine:
             self.blocks.append(decision.rule)
             return {"blocked": decision.rule, "detail": decision.detail}
         if decision.verdict == "escalate":
-            await self._page_human(decision.detail, args.get("credential"))
+            why = f" The agent's reason: {reason}" if decision.rule.startswith("mode.") and reason else ""
+            await self._page_human(decision.detail + why, args.get("credential"))
             self.log.emit("tool.escalated", call=call_id, tool=tool, rule=decision.rule)
             return {"escalated": decision.rule, "detail": decision.detail + " (a human was paged)"}
         removed = 0
@@ -468,14 +469,16 @@ class Engine:
             raw, _ = read_untrusted(self._source_path(source_id))
         except ValueError:
             return items
+        plan = {c for c in self.policy.inventory if self.policy.mode(c) == "plan"}  # left as is on purpose: a plan
         # liveness comes from the evidence, not the text: a leak that was already scrubbed is still a live key
-        for ev in {e.credential: e for e in self.scanner.evidence.values() if e.source_id == source_id}.values():
+        for ev in {e.credential: e for e in self.scanner.evidence.values()
+                   if e.source_id == source_id and e.credential not in plan}.values():
             live = not self.store.read(ev.credential, ev.version).get("revoked")
             if live and ev.credential not in self.escalations and ev.credential not in self.policy.active:
                 items.append(f"⟦{ev.credential}@v{ev.version}⟧ leaked in {source_id} is still live: it was neither "
                              f"rotated nor escalated")
         for value, label in self.store.all_values().items():
-            if value in raw:
+            if value in raw and label.split("@")[0] not in plan:
                 items.append(f"{source_id} still contains ⟦{label}⟧: redact it")
         return items
 

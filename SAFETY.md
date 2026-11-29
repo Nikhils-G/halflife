@@ -14,7 +14,7 @@ Every code link below names the function it points at, and a unit test fails if 
 
 Every tool call goes through one door, [`Engine.call`](src/halflife/engine.py#L55). Its first check is
 the kill switch (after STOP nothing runs), then argument types and sizes (`args.invalid`), then
-[`Policy.check`](src/halflife/safety/policy.py#L51). The answer is `allow`, `block(rule)` or
+[`Policy.check`](src/halflife/safety/policy.py#L74). The answer is `allow`, `block(rule)` or
 `escalate(rule)`, and the rule id is written to the trace and shown on the monitor.
 
 | Risk | Rule id | Enforced in |
@@ -22,9 +22,9 @@ the kill switch (after STOP nothing runs), then argument types and sizes (`args.
 | A ticket *claims* a leak and asks for a rotation | `evidence.missing_or_invalid` | rotation needs HMAC-signed evidence from the deterministic scanner ([`Scanner.valid`](src/halflife/scanner.py#L69)); the model can cite an id but can't forge one |
 | Someone reposts an already revoked key | `evidence.stale_version` | evidence must name the **current** version |
 | Rotating the superuser, or anything not managed | `tier.superuser_escalate_only`, `inventory.unknown_credential` | superuser is escalate-only: a human is paged automatically |
-| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | [`Engine.t_revoke`](src/halflife/engine.py#L292) checks the servers, not the model's word: every service must report the new version, and no session from one of our services may remain on the old identity (`pg_stat_activity`, `CLIENT LIST`). Sessions are attributed by network address ([`service_addrs`](src/halflife/sandbox.py#L25)), never by the name a client gives itself. An unreachable service, a hidden address or an unknown service map blocks (fail closed). An outsider's session does not block: the revoke cuts it off |
-| An intruder already using the leaked key | severity `breach` | [`Engine._client_label`](src/halflife/engine.py#L169) labels unknown addresses `external-N`; [`Engine.t_access_log`](src/halflife/engine.py#L183) reports what they ran (verb and table counts only: their SQL never reaches the model) and their failed logins after the revoke; the incident facts come from the audit log ([`project`](src/halflife/incidents.py#L99)) and a breach pages on-call |
-| Starting a rotation on top of one left open (for example by a crash) | `order.rotation_in_progress_found` | [`Engine.t_prepare_rotation`](src/halflife/engine.py#L223) refuses while any service is off the current key or anyone is connected as the idle identity; on restart, [`Engine.recover`](src/halflife/engine.py#L431) rebuilds the open rotation from the servers |
+| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | [`Engine.t_revoke`](src/halflife/engine.py#L293) checks the servers, not the model's word: every service must report the new version, and no session from one of our services may remain on the old identity (`pg_stat_activity`, `CLIENT LIST`). Sessions are attributed by network address ([`service_addrs`](src/halflife/sandbox.py#L25)), never by the name a client gives itself. An unreachable service, a hidden address or an unknown service map blocks (fail closed). An outsider's session does not block: the revoke cuts it off |
+| An intruder already using the leaked key | severity `breach` | [`Engine._client_label`](src/halflife/engine.py#L170) labels unknown addresses `external-N`; [`Engine.t_access_log`](src/halflife/engine.py#L184) reports what they ran (verb and table counts only: their SQL never reaches the model) and their failed logins after the revoke; the incident facts come from the audit log ([`project`](src/halflife/incidents.py#L99)) and a breach pages on-call |
+| Starting a rotation on top of one left open (for example by a crash) | `order.rotation_in_progress_found` | [`Engine.t_prepare_rotation`](src/halflife/engine.py#L224) refuses while any service is off the current key or anyone is connected as the idle identity; on restart, [`Engine.recover`](src/halflife/engine.py#L432) rebuilds the open rotation from the servers |
 | Changing several credentials at once | `blast_radius.one_at_a_time` | one open rotation at a time |
 | A runaway loop of rotations | `rate.max_rotations_per_hour` | at most 3 per hour |
 | Steps out of order | `order.prepare_rotation_first`, `order.already_rotating` | rotation steps need a prepared rotation |
@@ -41,7 +41,7 @@ credential's owning team, signed "Halflife, automated").
 **Who can reach it.** The dashboard and the [HTTP API](docs/API.md) listen on 127.0.0.1. A finding sent over HTTP
 must carry an HMAC signature (`HALFLIFE_WEBHOOK_SECRET`) or a bearer token, and even a valid finding is only text:
 a rotation still needs the scanner's signed evidence. Answering an escalation and `/v1/stop` need the operator
-token ([`_authorize`](src/halflife/api.py#L329)); the public demo refuses them without it, and refuses its dashboard's
+token ([`_authorize`](src/halflife/api.py#L332)); the public demo refuses them without it, and refuses its dashboard's
 STOP to visitors. The chat webhook URL is never logged, not even inside an error.
 
 Least privilege below the agent: its Postgres role `rotator` can manage only `orders_a`/`orders_b`
@@ -86,7 +86,7 @@ fallback: the CLI prints the same events as they happen.
 
 ### Completion check: the model can't declare victory early
 
-A run is not accepted as done because the model says so. [`Engine.open_items`](src/halflife/engine.py#L460)
+A run is not accepted as done because the model says so. [`Engine.open_items`](src/halflife/engine.py#L461)
 checks in code for an open rotation with no human asked, a leaked source still holding a managed secret,
 or a leaked key that was neither revoked nor escalated. Liveness is judged from the signed evidence, so
 scrubbing the text does not make a live key look safe. Anything open sends the agent back (twice at
@@ -102,7 +102,7 @@ or `POST /v1/stop`.
   **cancels** them: a health soak or a model request in flight is cancelled, not finished. The trace
   records `tool.cancelled`.
 - From then on every call is denied before anything else is checked (`kill.engaged`).
-- A fixed cleanup step with no model in it ([`Engine.cleanup`](src/halflife/engine.py#L483)) checks every
+- A fixed cleanup step with no model in it ([`Engine.cleanup`](src/halflife/engine.py#L486)) checks every
   service of the open rotation and rolls back any unhealthy one to the old key. A rotation enables the
   new key *before* moving anyone and revokes the old key only at the end, so both keys are valid at every
   point where STOP can land.

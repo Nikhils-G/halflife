@@ -201,6 +201,50 @@ async def main():
     check("no raw secret anywhere in the trace", all(v not in text for v in store.all_values()))
 
     await eng.http.aclose()
+
+    print("8. autonomy levels: plan mode changes nothing; supervised waits for approval on the revoke")
+    sandbox.reset()
+    store8 = SecretStore()
+    redact8 = Redactor(lambda: {**store8.all_values(), **{v: "sandbox-admin" for v in sandbox.rotators().values()}})
+    EventLog("scripted-modes", redact8).path.unlink(missing_ok=True)
+    eng8 = Engine(store8, Scanner(store8, (SANDBOX / "boot" / "evidence_key").read_bytes(), list(sandbox.CREDENTIALS)),
+                  redact8, KillSwitch(), EventLog("scripted-modes", redact8))
+    inv = {**eng8.policy.inventory, "orders-db": {**eng8.policy.inventory["orders-db"], "mode": "plan"}}
+    eng8.policy.inventory = inv  # this engine only; the bundled config stays autonomous
+
+    async def state():
+        health = {s: (await eng8.http.get(f"{url}/health")).json()["versions"] for s, url in sandbox.SERVICES.items()}
+        return store8.current_version("orders-db"), health
+
+    before = await state()
+    sid8 = chaos.leak_ci(store8)
+    src8 = await eng8.call("read_source", {"source_id": sid8, "reason": "inspect"})
+    ev8 = next(f["evidence_id"] for f in src8["scanner_findings"] if f["kind"] == "live_leak")
+    r = await eng8.call("prepare_rotation", {"credential": "orders-db", "evidence_id": ev8, "reason": "leaked in CI"})
+    check("plan mode: the first write is filed for a human, not done", r.get("escalated") == "mode.plan", r)
+    r = await eng8.call("redact_source", {"source_id": sid8, "reason": "scrub the log"})
+    check("plan mode: a later write changes nothing either", r.get("blocked") == "mode.plan", r)
+    check("plan mode: every credential and service is exactly as before", await state() == before)
+    check("plan mode: the leaked source is left as it was",
+          store8.read("orders-db")["password"] in (SANDBOX / "sources" / "ci" / f"{sid8}.log").read_text())
+    queue = (SANDBOX / "oncall" / "queue.jsonl").read_text()
+    check("plan mode: on-call has the plan with the agent's reason", "Plan mode for orders-db" in queue
+          and "leaked in CI" in queue)
+    check("plan mode: the run is complete, nothing left open", eng8.open_items(sid8) == [], eng8.open_items(sid8))
+
+    inv["orders-db"]["mode"] = "supervised"
+    r = await eng8.call("prepare_rotation", {"credential": "orders-db", "evidence_id": ev8, "reason": "leaked in CI"})
+    for svc in ("storefront", "worker", "cron"):
+        await eng8.call("roll_consumer", {"credential": "orders-db", "consumer": svc, "reason": "move"})
+    r = await eng8.call("revoke", {"credential": "orders-db", "reason": "every service moved"})
+    check("supervised: the revoke waits for on-call", r.get("escalated") == "mode.supervised", r)
+    check("supervised: the old key still works meanwhile", not store8.read("orders-db", 1).get("revoked"))
+    eng8.policy.escalated.discard("orders-db")  # what the watcher does when on-call answers
+    eng8.policy.approved.add("orders-db")
+    r = await eng8.call("revoke", {"credential": "orders-db", "reason": "on-call approved"})
+    check("supervised: after approval the revoke runs and the old key is proven dead",
+          r.get("revoked") is True and r.get("proved_dead") is True, r)
+    await eng8.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))
     return not failed

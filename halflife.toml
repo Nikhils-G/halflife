@@ -11,6 +11,12 @@ database = "shop"
 host = "127.0.0.1"
 port = 16379
 
+# How much Halflife may do on its own, per credential tier: "plan" (investigate, then file what it would do and why;
+# change nothing), "supervised" (everything but the irreversible revoke, which waits for on-call's approval) or
+# "autonomous" (the whole job). A tier without an entry is autonomous. Superuser credentials are never rotated.
+[tiers.app]
+mode = "autonomous"
+
 # A managed credential is a pair of logins that take turns: one live, one idle. A rotation enables the idle
 # login, moves every service to it, revokes the old one and proves it dead.
 [credentials.orders-db]

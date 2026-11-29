@@ -333,6 +333,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         answered = saved["answered"]
         rt.engine.policy.rotation_times = saved["rotation_times"]
         rt.engine.policy.escalated = set(saved["escalated"])
+        rt.engine.policy.approved = set(saved.get("approved", []))
         gh_seen = set(saved.get("github_runs", []))
         budget = DailyBudget(budget.cap, saved.get("budget"))  # a restart does not reset the day's spend
         restored = 0
@@ -361,6 +362,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
                                    "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
                                    "escalated": sorted(rt.engine.policy.escalated), "github_runs": sorted(gh_seen),
+                                   "approved": sorted(rt.engine.policy.approved),
                                    "evidence": [asdict(e) for e in rt.scanner.evidence.values()],
                                    "budget": budget.state()}))
         os.replace(tmp, state_path)
@@ -460,6 +462,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
                     a = json.loads(line)
                     cred = a["credential"]
                     rt.engine.policy.escalated.discard(cred)
+                    rt.engine.policy.approved.add(cred)  # supervised: on-call's answer approves the pending revoke
                     rt.engine.escalations.discard(cred)
                     rt.log.emit("oncall.answer", credential=cred, note=a["note"])
                     msg = (f"On-call answered your escalation about {cred}: \"{rt.redact(a['note'])}\". The rotation of {cred} "

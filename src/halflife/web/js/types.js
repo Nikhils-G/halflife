@@ -29,7 +29,7 @@
  * @typedef {{credential: string, version: number, state: 'current'|'old'|'revoked', in_inventory: boolean}} KeyInUse
  * @typedef {{service: string, ok: boolean, keys: KeyInUse[], errors: string[]}} Service
  * @typedef {{credential: string, owner?: string|null, tier?: string|null, current_key: string,
- *   versions: {key: string, revoked: boolean}[], rotating: boolean, waiting_for_human: boolean}} Credential
+ *   versions: {key: string, revoked: boolean}[], rotating: boolean, waiting_for_human: boolean, mode?: string}} Credential
  * @typedef {{id: string, asked_at: number, credential?: string|null, update?: boolean, question: string, answered: boolean}} Question
  * @typedef {{rule: string, description: string, blocked: number}} Rule
  * @typedef {{ok: boolean, records: number, detail: string, run: string}} Audit

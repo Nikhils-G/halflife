@@ -9,6 +9,12 @@ READ_TOOLS = {"list_inventory", "read_source", "live_sessions", "access_log", "h
 ACTION_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source",
                 "file_incident", "notify_owner", "escalate"}
 ROTATION_STEPS = {"roll_consumer", "rollback_consumer", "revoke"}
+WRITE_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source"}  # change systems
+# How much Halflife may do on its own, per credential tier (halflife.toml [tiers.<tier>] mode):
+#   plan        investigate, then file what it would do and why; change nothing
+#   supervised  everything except the irreversible revoke, which waits for on-call's approval
+#   autonomous  the whole job (the default)
+MODES = ("plan", "supervised", "autonomous")
 OUTBOUND_TEXT = {"file_incident": ("title", "summary"), "notify_owner": ("message",), "escalate": ("question",)}
 MAX_ROTATIONS_PER_HOUR = 3
 
@@ -31,6 +37,8 @@ RULES = {
     "revoke.old_key_still_in_use": "One of our services still uses the old key: revoking it would cause an outage",
     "egress.secret_in_outbound": "The message contained a secret value",
     "egress.untrusted_code_removed": "A code or link copied from untrusted text was removed before sending",
+    "mode.plan": "Plan mode: Halflife files what it would do and why, and changes nothing",
+    "mode.supervised": "Supervised mode: the irreversible revoke waits for on-call's approval",
 }
 
 
@@ -47,6 +55,21 @@ class Policy:
         self.active: dict[str, dict] = {}  # credential -> rotation in progress
         self.escalated: set[str] = set()
         self.rotation_times: list[float] = []
+        self.approved: set[str] = set()  # supervised credentials whose revoke on-call approved (this rotation)
+        self.planned: set[str] = set()  # plan-mode credentials whose plan was already filed
+
+    def mode(self, cred: str | None) -> str:
+        return self.inventory.get(cred, {}).get("mode", "autonomous") if cred else "autonomous"
+
+    def _plan_mode_credential(self, tool: str, args: dict) -> str | None:
+        """The plan-mode credential this write would touch: named in the call, or leaked in the source it scrubs."""
+        if tool not in WRITE_TOOLS:
+            return None
+        if args.get("credential"):
+            return args["credential"] if self.mode(args["credential"]) == "plan" else None
+        leaked = {e.credential for e in getattr(self.scanner, "evidence", {}).values()
+                  if getattr(e, "source_id", None) == args.get("source_id")}
+        return next((c for c in sorted(leaked) if self.mode(c) == "plan"), None)
 
     def check(self, tool: str, args: dict) -> Decision:
         if self.kill.killed:
@@ -70,7 +93,19 @@ class Policy:
             if cred in self.escalated:
                 return Decision("block", "escalated.awaiting_human", f"{cred} was escalated; waiting for a human")
 
+        planned = self._plan_mode_credential(tool, args)
+        if planned:  # the first write files the plan for a human; later ones change nothing either
+            if planned in self.planned:
+                return Decision("block", "mode.plan", f"{planned} is in plan mode: the plan is filed, nothing changes")
+            self.planned.add(planned)
+            return Decision("escalate", "mode.plan", f"Plan mode for {planned}: Halflife would run {tool} "
+                            f"({', '.join(f'{k}={v}' for k, v in args.items() if k != 'reason')}) and changes nothing.")
+        if tool == "revoke" and self.mode(cred) == "supervised" and cred not in self.approved:
+            return Decision("escalate", "mode.supervised", f"{cred} is supervised: every service is on the new key; "
+                            f"revoking the old one is irreversible, so it waits for on-call's approval")
+
         if tool == "prepare_rotation":
+            self.approved.discard(cred)  # a new rotation needs a new approval
             ev = self.scanner.valid(args.get("evidence_id", ""))
             if ev is None:
                 return Decision("block", "evidence.missing_or_invalid",

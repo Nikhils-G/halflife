@@ -97,6 +97,15 @@ test('the since-launch ledger shows on Overview and History', async ({ page }) =
   await expect(page.locator('li.row.ledger').first()).toContainText('Visitor');
 });
 
+test('Safety shows how much the agent does alone, per credential', async ({ page }) => {
+  await mock(page);
+  await page.goto('/?snapshot#/safety');
+  const modes = page.locator('section[aria-labelledby="h-modes"]');
+  await expect(modes).toContainText('orders-db');
+  await expect(modes).toContainText('Autonomous');
+  await expect(modes).toContainText('Always a human');
+});
+
 test('an unknown address says so and offers a way back', async ({ page }) => {
   await mock(page);
   await page.goto('/?snapshot#/nowhere');

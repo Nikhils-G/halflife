@@ -8,10 +8,19 @@ import { resource } from '../resource.js';
 import { waitingCount } from './overview.js';
 import { bind, empty, skeleton } from '../components/state.js';
 
+/** @type {Record<string, [string, string]>} */
+const MODE = {
+  autonomous: ['Autonomous', 'Does the whole job alone: new key, every service moved and health-checked, old key revoked and proven dead.'],
+  supervised: ['Supervised', 'Does everything except the irreversible revoke, which waits for on-call\'s approval.'],
+  plan: ['Plan only', 'Investigates, then files what it would do and why for a human; changes nothing.'],
+};
+
 /** @param {import('../main.js').Context} ctx */
 export function safety(ctx) {
   const audit = resource((s) => api.audit(s), { every: ctx.snapshot ? 0 : 5000 });
   const policy = resource((s) => api.policy(s), { every: ctx.snapshot ? 0 : 5000 });
+  const creds = resource((s) => api.credentials(s), { every: ctx.snapshot ? 0 : 10000 });
+  const modes = h('div');
   const kill = h('li', { class: 'row control' });
   const approval = h('li', { class: 'row control' });
   const chain = h('li');
@@ -46,6 +55,20 @@ export function safety(ctx) {
           h('span', { class: 'why', text: `${plural(a.records, 'record')} in run ${a.run}: every call, reason, verdict and result, each hashing the one before it. ${a.detail}.` })),
         h('a', { class: 'btn', href: '/v1/events?limit=1000', download: `halflife-audit-${a.run}.json` }, icon('download'), 'Download records')),
     }),
+    bind(modes, creds, {
+      what: 'the autonomy levels',
+      loading: () => skeleton(2, [16, 50]),
+      isEmpty: (list) => !list.length,
+      empty: () => empty('key', 'No credentials listed', 'List them in halflife.toml, each with a tier.'),
+      render: (list) => h('ul', { class: 'rows' },
+        ...list.map((c) => h('li', { class: 'row control' }, h('span', { class: 'name mono', text: c.credential }),
+          h('span', null, status(c.mode === 'autonomous' ? 'good' : c.mode === 'supervised' ? 'warning' : 'neutral',
+            c.mode === 'autonomous' ? 'zap' : c.mode === 'supervised' ? 'eye' : 'file', MODE[c.mode || 'autonomous'][0]),
+          h('span', { class: 'why', text: MODE[c.mode || 'autonomous'][1] + (c.tier ? ` Tier: ${c.tier}.` : '') })), h('span'))),
+        h('li', { class: 'row control' }, h('span', { class: 'name', text: 'Superuser tier' }),
+          h('span', null, status('neutral', 'phone', 'Always a human'),
+            h('span', { class: 'why', text: 'Never rotated by Halflife: any action on it is handed to on-call.' })), h('span'))),
+    }),
     bind(rules, policy, {
       what: 'the rules',
       loading: () => skeleton(8, [26, 50, 6]),
@@ -73,9 +96,12 @@ export function safety(ctx) {
               h('span', { class: 'why', text: 'The Activity page is drawn from the audit stream itself, so what you watch is what is recorded.' })),
             h('a', { class: 'btn', href: '#/activity' }, 'Open Activity')),
           kill, approval, chain)),
+      h('section', { class: 'section', 'aria-labelledby': 'h-modes' },
+        h('header', null, h('h2', { id: 'h-modes', text: 'How much it does alone' }),
+          h('span', { class: 'aside', text: 'per credential tier, in halflife.toml' })), modes),
       h('section', { class: 'section', 'aria-labelledby': 'h-rules' },
         h('header', null, h('h2', { id: 'h-rules', text: 'Rules enforced in code' }), refused), rules)),
     title: 'Safety',
-    destroy() { unsub.forEach((u) => u()); audit.stop(); policy.stop(); },
+    destroy() { unsub.forEach((u) => u()); audit.stop(); policy.stop(); creds.stop(); },
   };
 }

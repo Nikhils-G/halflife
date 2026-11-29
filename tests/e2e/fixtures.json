@@ -9,6 +9,7 @@
   {
    "credential": "orders-db",
    "current_key": "orders-db@v2",
+   "mode": "autonomous",
    "owner": "payments-team",
    "rotating": false,
    "tier": "app",
@@ -27,6 +28,7 @@
   {
    "credential": "orders-cache",
    "current_key": "orders-cache@v2",
+   "mode": "autonomous",
    "owner": "payments-team",
    "rotating": true,
    "tier": "app",
