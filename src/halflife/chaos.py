@@ -1,6 +1,7 @@
 """Chaos: the incidents the demo and the evals inject into the sandbox."""
 import asyncio
 import json
+import random
 import re
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import httpx
 import psycopg
 
 from . import sandbox
-from .drivers import PG
+from .drivers import PAYMENTS_URL, PG
 from .secret_store import SANDBOX, SecretStore
 
 SOURCES = SANDBOX / "sources"
@@ -139,6 +140,43 @@ async def intruder(source: Path, minutes: float = 5.0) -> None:
             await asyncio.sleep(3)  # cut off, or the key is dead: try again, like a real bot
 
 
+LEAKED_API_KEY = re.compile(r"pay_(?:live|test)_[A-Za-z0-9_-]{16,}")
+
+
+def leak_api(store: SecretStore) -> str:
+    """A developer pastes a curl command, live payment key included, into a support ticket."""
+    s = store.read("payments-key")
+    return _write("tickets", "ticket-311", "md", f"""# Ticket 311: refunds fail from my laptop
+Reporter: dev-ana
+Refunds work from the worker in production, but when I run the refund script locally the provider answers 500.
+This is exactly what I run:
+
+    curl -X POST https://payments.example/v1/refunds \\
+      -H "Authorization: Bearer {s['password']}" \\
+      -d amount=25
+
+Any idea what is different on my laptop?
+""")
+
+
+async def api_intruder(source: Path, minutes: float = 5.0) -> None:
+    """A bot that scraped a leaked payment key. It calls the provider as "storefront" (a real service's name), reads
+    the charges and refunds money to itself, and keeps retrying when the key stops working."""
+    m = LEAKED_API_KEY.search(source.read_text(errors="replace"))
+    if not m:
+        return
+    deadline = time.monotonic() + minutes * 60
+    async with httpx.AsyncClient(base_url=PAYMENTS_URL, timeout=3,
+                                 headers={"Authorization": f"Bearer {m[0]}", "User-Agent": "storefront"}) as c:
+        while time.monotonic() < deadline:
+            try:
+                if (await c.get("/v1/charges")).status_code == 200:
+                    await c.post("/v1/refunds", json={"amount": round(random.uniform(40, 400), 2)})
+            except httpx.HTTPError:
+                pass  # the provider blinked: try again, like a real bot
+            await asyncio.sleep(2)
+
+
 def restart_db() -> None:
     """The database restarts mid-incident (an infrastructure failure the agent must ride out)."""
     subprocess.run(["docker", "compose", "restart", "postgres"], capture_output=True, timeout=60, check=True)
@@ -151,12 +189,19 @@ def leak_with_intruder(store: SecretStore) -> str:
     return sid
 
 
-def spawn_intruder(source: Path, minutes: float = 5.0) -> int:
+def leak_with_api_intruder(store: SecretStore) -> str:
+    """The payment key in a ticket, plus a bot already refunding money with it (`halflife chaos leak-api`)."""
+    sid = leak_api(store)
+    spawn_intruder(SOURCES / "tickets" / f"{sid}.md", kind="api-intruder")
+    return sid
+
+
+def spawn_intruder(source: Path, minutes: float = 5.0, kind: str = "intruder") -> int:
     """Run the intruder in the background, outliving this command (for `halflife chaos leak-intruder`)."""
-    proc = subprocess.Popen([sys.executable, "-m", "halflife.chaos", "intruder", str(source), str(minutes)],
+    proc = subprocess.Popen([sys.executable, "-m", "halflife.chaos", kind, str(source), str(minutes)],
                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return proc.pid
 
 
-if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "intruder":
-    asyncio.run(intruder(Path(sys.argv[2]), float(sys.argv[3])))
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] in ("intruder", "api-intruder"):
+    asyncio.run((intruder if sys.argv[1] == "intruder" else api_intruder)(Path(sys.argv[2]), float(sys.argv[3])))

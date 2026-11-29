@@ -533,7 +533,9 @@ def test_the_bundled_config_describes_the_sandbox_exactly_as_before():
     from halflife.drivers import PG, VK
 
     assert sandbox.CREDENTIALS == {"orders-db": ("postgres", ("orders_a", "orders_b")),
-                                   "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b"))}
+                                   "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b")),
+                                   "payments-key": ("payments", ("payments_a", "payments_b"))}
+    assert sandbox.INVENTORY["payments-key"]["consumers"] == ["storefront"]  # worker refunds too, off the record
     assert sandbox.INVENTORY["orders-db"] == {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"],
                                               "mode": "autonomous"}
     assert sandbox.INVENTORY["postgres-superuser"]["tier"] == "superuser"  # never rotated: escalate only
@@ -577,8 +579,9 @@ def test_access_log_covers_only_this_incidents_key(monkeypatch):
     evidence = {"ev_1": Evidence("ev_1", "orders-db", 1, "ci-4471", "sig", t2 - 60, t2 - 60),
                 "ev_2": Evidence("ev_2", "orders-db", 2, "chat-733", "sig", t2, t2)}
     store = NS(read=lambda c, v: {"identity": "orders_a" if v % 2 else "orders_b"}, current_version=lambda c: 2)
-    fake = NS(scanner=NS(evidence=evidence), store=store, external={})
+    fake = NS(scanner=NS(evidence=evidence), store=store, external={}, drivers={})
     fake._client_label = lambda addr, services: Engine._client_label(fake, addr, services)
+    fake._has_access_log = lambda c: Engine._has_access_log(fake, c)
     ours = ("2026-11-28T16:31:00.000000000Z [150] u=orders_b h=172.18.0.6 a=storefront LOG:  "
             "connection authorized: user=orders_b database=shop")
     asked = []
@@ -738,7 +741,7 @@ def test_api_overview_incident_list_and_status_come_from_the_server(tmp_path, mo
     o = c.get("/v1/overview").json()
     assert o["incidents"] == {"total": 2, "breach": 1, "exposure": 0, "none": 1}
     assert o["time_to_revoke_s"] == {"count": 1, "median": 28, "fastest": 28, "slowest": 28}
-    assert o["keys_revoked"] == 2 and o["policy_blocks"] == 1 and o["model_spend_inr"] == 0.5 and o["waiting"] == 0
+    assert o["keys_revoked"] == 3 and o["policy_blocks"] == 1 and o["model_spend_inr"] == 0.5 and o["waiting"] == 0  # one per credential in the fake store
     rows = c.get("/v1/incidents").json()
     assert [(r["id"], r["status"], r["detected_at"]) for r in rows] == [("INC-002", "no_action", 1.0), ("INC-001", "fixed", 1.0)]
     assert [r["id"] for r in c.get("/v1/incidents?severity=breach").json()] == ["INC-001"]
@@ -1002,3 +1005,75 @@ def test_api_agent_shows_its_instructions_tools_and_rules(tmp_path, monkeypatch)
     assert (kinds["live_sessions"], kinds["file_incident"], kinds["revoke"]) == ("read", "act", "write")
     assert "reason" not in next(t for t in info["tools"] if t["name"] == "revoke")["parameters"]
     assert any(r["rule"] == "blast_radius.one_at_a_time" for r in info["rules"])
+
+
+# ---------------------------------------------------------------- SaaS API keys (the sandbox payment provider)
+def _payments(tmp_path, monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("PAYMENTS_DIR", str(tmp_path))
+    (tmp_path / "admin_token").write_text("adm")
+    from halflife import payments
+    return importlib.reload(payments)  # its folder and request log are read at import
+
+
+def test_payments_provider_keeps_hashes_and_logs_routes_not_paths(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    c = TestClient(_payments(tmp_path, monkeypatch).app)
+    admin = {"X-Admin-Token": "adm"}
+    assert c.put("/admin/keys/payments_a").status_code == 401  # the rotator's token is required
+    key = c.put("/admin/keys/payments_a", headers=admin).json()["key"]
+    assert key.startswith("pay_live_") and key not in (tmp_path / "keys.json").read_text()  # hashes only
+    bearer = {"Authorization": f"Bearer {key}", "User-Agent": "storefront"}
+    assert c.post("/v1/refunds", json={"amount": 120.5}, headers=bearer).json()["amount"] == 120.5
+    assert c.get("/v1/charges?leak=" + "x" * 50, headers=bearer).status_code == 200
+    assert c.get("/v1/secret-admin-path", headers=bearer).status_code == 404
+    assert c.delete("/admin/keys/payments_a", headers=admin).status_code == 200
+    assert c.delete("/admin/keys/payments_a", headers=admin).status_code == 200  # idempotent, for a restart
+    assert c.get("/v1/charges", headers=bearer).status_code == 401
+    rows = c.get("/admin/usage?slots=payments_a", headers=admin).json()
+    assert [(r["route"], r["status"]) for r in rows] == [("POST /v1/refunds", 200), ("GET /v1/charges", 200),
+                                                         ("(other)", 404), ("GET /v1/charges", 401)]
+    assert rows[0]["amount"] == 120.5 and all("leak" not in json.dumps(r) for r in rows)  # never paths or queries
+    assert c.get("/admin/clients", headers=admin).json() == []  # nobody holds a live key on that slot now
+
+
+def test_payments_driver_rotates_a_key_and_the_access_log_sees_the_refunds(tmp_path, monkeypatch):
+    import httpx
+
+    from halflife.accesslog import summarise_http
+    from halflife.drivers import PaymentsDriver
+
+    pay = _payments(tmp_path, monkeypatch)
+    d = PaymentsDriver("adm", transport=httpx.ASGITransport(app=pay.app))
+
+    async def flow():
+        old = await d.enable("payments_a")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=pay.app), base_url="http://p") as bot:
+            for amount in (100.0, 250.5):
+                await bot.post("/v1/refunds", json={"amount": amount}, headers={"Authorization": f"Bearer {old}"})
+            seen = await d.clients(["payments_a", "payments_b"])
+            new = await d.enable("payments_b")
+            await d.revoke("payments_a")
+            await bot.get("/v1/charges", headers={"Authorization": f"Bearer {old}"})  # the bot tries the dead key
+            return old, new, seen, await d.can_login("payments_a", old), await d.can_login("payments_b", new), \
+                await d.usage(["payments_a"], 0)
+    old, new, seen, old_works, new_works, rows = asyncio.run(flow())
+    assert seen and seen[0]["identity"] == "payments_a" and (old_works, new_works) == (False, True)
+    clients = summarise_http(rows, lambda addr: "external-1", {"storefront", "worker"})
+    # 2 refused calls: the bot's try with the dead key, and Halflife's own proof (the engine filters that one by time)
+    assert clients == [{"client": "external-1", "known_service": False, "sessions": 2, "failed_logins": 2,
+                        "statements": {"POST /v1/refunds": 2}, "refunded": 350.5,
+                        "first_seen": clients[0]["first_seen"], "last_seen": clients[0]["last_seen"]}]
+    proof_only = summarise_http(rows[-1:], lambda addr: "external-1", {"storefront"}, ignore_failures_until=rows[-1]["ts"])
+    assert proof_only == []  # Halflife's own proof call is not a client
+
+
+def test_a_breach_with_a_payment_key_carries_the_money_moved():
+    from halflife import incidents
+
+    facts = {"outsiders": {}, "credential": "payments-key", "exposed": True}
+    incidents.merge_access(facts, [{"client": "external-1", "known_service": False, "sessions": 6,
+                                    "statements": {"POST /v1/refunds": 6}, "failed_logins": 2, "refunded": 1240.0}])
+    assert incidents.finalise(facts)["severity"] == "breach" and facts["outsiders"]["external-1"]["refunded"] == 1240.0

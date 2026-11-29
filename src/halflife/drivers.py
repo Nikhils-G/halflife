@@ -5,6 +5,7 @@ then revoking the old identity. Until revoke, both identities work, so any pause
 """
 import secrets
 
+import httpx
 import psycopg
 import redis.asyncio as aioredis
 from psycopg import sql
@@ -12,6 +13,7 @@ from psycopg import sql
 from .config import ENGINES  # noqa: E402
 
 _pg, _vk = ENGINES.get("postgres", {}), ENGINES.get("valkey", {})
+PAYMENTS_URL = ENGINES.get("payments", {}).get("url", "http://127.0.0.1:18090").rstrip("/")
 PG = dict(host=_pg.get("host", "127.0.0.1"), port=_pg.get("port", 15432), dbname=_pg.get("database", "shop"))
 VK = dict(host=_vk.get("host", "127.0.0.1"), port=_vk.get("port", 16379))
 
@@ -112,3 +114,52 @@ class ValkeyDriver:
             if any(m in str(e) for m in ("WRONGPASS", "NOAUTH", "disabled")):
                 return False
             raise
+
+
+class PaymentsDriver:
+    """An API key at a SaaS provider (the sandbox payment provider). Two key slots take turns, like the two logins of
+    a database credential; the provider's admin API issues, lists and revokes them, and keeps a usage log."""
+    kind = "payments"
+
+    def __init__(self, admin_token: str, transport: httpx.AsyncBaseTransport | None = None):
+        self.admin_token, self.transport = admin_token, transport
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=PAYMENTS_URL, headers={"X-Admin-Token": self.admin_token}, timeout=5,
+                                 transport=self.transport)
+
+    async def enable(self, identity: str) -> str:
+        async with self._client() as c:
+            r = await c.put(f"/admin/keys/{identity}")
+            r.raise_for_status()
+            return r.json()["key"]
+
+    async def sessions(self, identity: str) -> int:
+        return len(await self.clients([identity]))
+
+    async def clients(self, identities: list[str]) -> list[dict]:
+        """Who is calling with these keys right now: each address on the key of its latest call (last 5 s)."""
+        async with self._client() as c:
+            r = await c.get("/admin/clients", params={"slots": ",".join(identities), "window": 5})
+            r.raise_for_status()
+            return [{"identity": x["slot"], "addr": x["addr"], "app": x["ua"], "pid": None} for x in r.json()]
+
+    async def revoke(self, identity: str) -> None:
+        async with self._client() as c:
+            (await c.delete(f"/admin/keys/{identity}")).raise_for_status()
+
+    async def can_login(self, identity: str, password: str) -> bool:
+        """False only when the provider refuses the key; a provider that is down raises instead."""
+        async with httpx.AsyncClient(base_url=PAYMENTS_URL, timeout=5, transport=self.transport) as c:
+            r = await c.get("/v1/charges", headers={"Authorization": f"Bearer {password}"})
+        if r.status_code == 401:
+            return False
+        r.raise_for_status()
+        return True
+
+    async def usage(self, identities: list[str], since: float) -> list[dict]:
+        """The provider's request log for these keys since a time: route templates, statuses, refund amounts."""
+        async with self._client() as c:
+            r = await c.get("/admin/usage", params={"slots": ",".join(identities), "since": since})
+            r.raise_for_status()
+            return r.json()

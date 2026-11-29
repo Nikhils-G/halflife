@@ -19,7 +19,7 @@ export function doing(tool, a) {
     read_source: `Reading ${a.source_id}`,
     list_inventory: 'Checking the inventory',
     live_sessions: `Checking who is connected with ${a.credential}`,
-    access_log: `Reading the database log for ${a.credential}`,
+    access_log: `Reading who used ${a.credential} (the server's own log)`,
     health: `Checking ${a.consumer}`,
     service_logs: 'Reading a service log',
     prepare_rotation: `Creating a new key for ${a.credential}`,
@@ -73,9 +73,10 @@ export function done(tool, a, r, onRecord = {}) {
     case 'access_log': {
       /** @type {any[]} */
       const o = (r.clients || []).filter((/** @type {any} */ c) => c.known_service === false && (c.sessions || Object.keys(c.statements || {}).length || c.failed_logins));
-      if (!o.length) return { tone: 'good', icon: 'search', text: `Database log: nobody outside our services used ${r.key || r.credential}` };
-      return { tone: 'critical', icon: 'search', text: 'Database log: ' + o.map((c) =>
-        `${c.client} ran ${Object.entries(c.statements || {}).map(([k, v]) => `${v}× ${k}`).join(', ') || 'no queries'}` +
+      if (!o.length) return { tone: 'good', icon: 'search', text: `Access log: nobody outside our services used ${r.key || r.credential}` };
+      return { tone: 'critical', icon: 'search', text: 'Access log: ' + o.map((c) =>
+        `${c.client} ran ${Object.entries(c.statements || {}).map(([k, v]) => `${v}× ${k}`).join(', ') || 'nothing'}` +
+        (c.refunded ? ` (refunds totalling ${c.refunded.toFixed(2)})` : '') +
         (c.failed_logins ? `, then tried the revoked key ${c.failed_logins}×` : '')).join('; ') };
     }
     case 'health':

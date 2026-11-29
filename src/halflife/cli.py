@@ -81,6 +81,11 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
             await asyncio.to_thread(chaos.restart_db)
         rt.background.append(asyncio.create_task(blip()))
         return [(chaos.leak_chat(rt.store), "chat")]
+    if scenario == "leak-api-intruder":  # a payment key in a ticket, and a bot already refunding money with it
+        sid = chaos.leak_api(rt.store)
+        rt.background.append(asyncio.create_task(chaos.api_intruder(SANDBOX / "sources" / "tickets" / f"{sid}.md", 4)))
+        await asyncio.sleep(5)
+        return [(sid, "tickets")]
     if scenario == "gitleaks-report":
         from .ingest import from_report
         return from_report(chaos.gitleaks_report(rt.store))
@@ -88,7 +93,7 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
 
 
 SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder",
-             "leak-faults"]
+             "leak-faults", "leak-api-intruder"]
 SCENARIO_FAULTS = {"leak-faults": {2, 3}}  # model calls that fail on purpose
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-intruder", "fake-ticket", "leak-cache-broken", "leak-chat"]
@@ -214,7 +219,7 @@ async def ingest(report: Path, mode: str) -> None:
     print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
-PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks"]
+PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks", "leak-api"]
 
 
 def _leak_github(store: SecretStore) -> str:
@@ -224,6 +229,7 @@ def _leak_github(store: SecretStore) -> str:
 
 
 CHAOS = {"leak-ci": chaos.leak_ci, "leak-intruder": chaos.leak_with_intruder, "leak-ticket": chaos.leak_ticket,
+         "leak-api": chaos.leak_with_api_intruder,
          "leak-chat": chaos.leak_chat,
          "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report, "leak-github": _leak_github}
 

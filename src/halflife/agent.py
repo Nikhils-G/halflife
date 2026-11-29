@@ -47,8 +47,8 @@ Intruders. live_sessions names every connection by its network address: a servic
 external-N is a client from outside our services, whatever name it claims. An external client on a
 leaked key is an intruder: never move or protect it, and finish the rotation without delay, because the
 revoke cuts it off. A service missing from the inventory (like cron) is still ours: move it. After the
-revoke, call access_log for a database credential: statements from an outside client, or failed logins
-with the dead key, mean someone else had it. Severity is "breach" if an outsider used the key, otherwise
+revoke, call access_log for a database or API-key credential: statements or calls from an outside client, or
+refused attempts with the dead key, mean someone else had it. Severity is "breach" if an outsider used the key, otherwise
 "exposure". Report a breach in file_incident and notify_owner. Do not escalate it while the rotation is
 open: an escalation freezes the rotation and leaves the key live. file_incident appends the timeline and
 the outsider activity from the audit log by itself, so describe what happened rather than repeat numbers.
@@ -80,8 +80,8 @@ TOOLS = [
     _tool("list_inventory", "Managed credentials, their owners, tiers and the consumers on record."),
     _tool("read_source", "Read a registered source (CI log, ticket, chat) by id, with scanner findings.", source_id="string"),
     _tool("live_sessions", "Live server sessions per key version and client name for a credential.", credential="string"),
-    _tool("access_log", "Database credentials only: who used the key since it leaked (per client: sessions, "
-          "statement counts, failed logins after revoke).", credential="string"),
+    _tool("access_log", "Database and API-key credentials: who used the key since it leaked (per client: sessions or "
+          "calls, what they ran, money refunded, refused attempts after revoke).", credential="string"),
     _tool("health", "Real health check of a service and the key versions it uses.", consumer="string"),
     _tool("service_logs", "Recent log lines of a service.", consumer="string"),
     _tool("prepare_rotation", "Create the next key version for a credential. Needs scanner evidence.",

@@ -14,6 +14,7 @@ PATTERNS = [
                 r"(\s*[=:]\s*)(['\"]?)(?!⟦)([^\s'\",]{6,})"), r"\1\2\3⟦redacted⟧"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "⟦redacted⟧"),
     (re.compile(r"\b(?:sk|pk|rk)_[A-Za-z0-9_]{16,}\b"), "⟦redacted⟧"),
+    (re.compile(r"\bpay_(?:live|test)_[A-Za-z0-9_-]{16,}"), "⟦redacted⟧"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"), "⟦redacted⟧"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "⟦redacted⟧"),
 ]

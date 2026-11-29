@@ -73,7 +73,8 @@ export function incident(ctx, id) {
                     h('span', { class: 'muted truncate', text: [o.claims_to_be && `called itself "${o.claims_to_be}"`, o.cut_by_revoke && 'cut off by the revoke'].filter(Boolean).join(' · ') })),
                   h('div', { class: 'facts' },
                     h('div', null, h('b', { class: 'num', text: String(o.sessions || 0) }), h('span', { text: o.sessions === 1 ? 'session' : 'sessions' })),
-                    h('div', null, h('b', { class: 'num', text: String(queries) }), h('span', { text: queries === 1 ? 'query run' : 'queries run' })),
+                    h('div', null, h('b', { class: 'num', text: String(queries) }), h('span', { text: queries === 1 ? 'action run' : 'actions run' })),
+                    o.refunded != null && h('div', null, h('b', { class: 'num', text: o.refunded.toFixed(2) }), h('span', { text: 'refunded to them' })),
                     h('div', null, h('b', { class: 'num', text: String(o.failed_logins_after_revoke || 0) }), h('span', { text: 'tries after the revoke' }))),
                   Object.keys(o.statements || {}).length > 0 && h('div', { class: 'row mono muted', style: 'grid-template-columns:minmax(0,1fr)' },
                     h('span', { class: 'truncate', text: Object.entries(o.statements || {}).map(([k, n]) => `${n}× ${k}`).join(' · ') })));

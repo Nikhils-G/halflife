@@ -11,6 +11,10 @@ database = "shop"
 host = "127.0.0.1"
 port = 16379
 
+# A SaaS provider's API keys (the sandbox's payment provider): issued, listed and revoked through its admin API.
+[engines.payments]
+url = "http://127.0.0.1:18090"
+
 # How much Halflife may do on its own, per credential tier: "plan" (investigate, then file what it would do and why;
 # change nothing), "supervised" (everything but the irreversible revoke, which waits for on-call's approval) or
 # "autonomous" (the whole job). A tier without an entry is autonomous. Superuser credentials are never rotated.
@@ -33,6 +37,13 @@ tier = "app"
 owner = "payments-team"
 consumers_on_record = ["storefront", "worker"]
 
+[credentials.payments-key]
+engine = "payments"
+identities = ["payments_a", "payments_b"]  # two key slots at the provider, so the old and new key work at once
+tier = "app"
+owner = "billing-team"
+consumers_on_record = ["storefront"]  # worker issues refunds with it too; the inventory never heard of that
+
 # Never rotated by Halflife: anything of this tier is escalated to a human.
 [credentials.postgres-superuser]
 tier = "superuser"
@@ -43,11 +54,11 @@ owner = "platform-team"
 # container addresses from Docker; if neither is available, revoke fails closed.
 [services.storefront]
 url = "http://127.0.0.1:18081"
-uses = ["orders-db", "orders-cache"]
+uses = ["orders-db", "orders-cache", "payments-key"]
 
 [services.worker]
 url = "http://127.0.0.1:18082"
-uses = ["orders-db", "orders-cache"]
+uses = ["orders-db", "orders-cache", "payments-key"]
 
 [services.cron]
 url = "http://127.0.0.1:18083"

@@ -1,4 +1,5 @@
-"""Who used a leaked database key, from the Postgres server log (connections, statements, failed logins).
+"""Who used a leaked key: from the Postgres server log (connections, statements, failed logins), or from a SaaS
+provider's request log (calls per route, refunds, refused calls). Both come out in the same shape.
 
 Postgres runs with log_connections and a prefix that records the client's address; statements are logged
 only for the two app identities. Everything an outsider controls (its name, its SQL) is reduced to counts
@@ -65,6 +66,36 @@ def summarise(lines: list[str], identities: set[str], label, known: set[str] | N
                 t = TABLE.search(sql)
                 table = t[1].lower() if t and re.fullmatch(r"[a-z0-9_.]{1,30}", t[1].lower()) else "(other)"
                 c["statements"][f"{verb} {table}"] += 1
+    for c in clients.values():
+        c["statements"] = dict(c["statements"])
+        if c["known_service"]:
+            del c["statements"]
+    return list(clients.values())
+
+
+def summarise_http(rows: list[dict], label, known: set[str] | None, ignore_failures_until: float | None = None) -> list[dict]:
+    """A provider's request rows, per client label, in the same shape as the database summary: sessions are calls that
+    the key authorised, statements count them by route, failed_logins are calls refused with the key. Money moved by
+    refunds is added up. Halflife's own proof call (refused, at or before ignore_failures_until) is not a client."""
+    clients: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda x: x["ts"]):
+        refused = r["status"] == 401
+        if refused and ignore_failures_until is not None and r["ts"] <= ignore_failures_until:
+            continue
+        who = label(r.get("addr"))
+        stamp = datetime.fromtimestamp(r["ts"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        c = clients.setdefault(who, {"client": who, "known_service": None if known is None else who in known,
+                                     "sessions": 0, "statements": defaultdict(int), "failed_logins": 0,
+                                     "first_seen": stamp, "last_seen": stamp})
+        c["last_seen"] = stamp
+        if refused:
+            c["failed_logins"] += 1
+            continue
+        c["sessions"] += 1
+        if c["known_service"] is not True:  # our services' heartbeats are noise
+            c["statements"][r["route"]] += 1
+            if r.get("amount") is not None:
+                c["refunded"] = round(c.get("refunded", 0.0) + float(r["amount"]), 2)
     for c in clients.values():
         c["statements"] = dict(c["statements"])
         if c["known_service"]:

@@ -1,4 +1,5 @@
 """Sandbox lifecycle: fresh credentials every reset, nothing secret in git."""
+import hashlib
 import json
 import os
 import secrets
@@ -67,7 +68,7 @@ def _compose(*args: str) -> None:
 def reset() -> dict:
     """Recreate the sandbox from scratch with fresh credentials; returns the rotator passwords."""
     _compose("down", "-v", "--remove-orphans")
-    for d in ("boot", "secrets", "logs", "sources", "state", "inbox", "tracker", "chat", "oncall"):
+    for d in ("boot", "secrets", "logs", "sources", "state", "inbox", "tracker", "chat", "oncall", "payments"):
         shutil.rmtree(SANDBOX / d, ignore_errors=True)
         (SANDBOX / d).mkdir(parents=True)
     boot = SANDBOX / "boot"
@@ -75,17 +76,19 @@ def reset() -> dict:
     (boot / "postgres_super").write_text(super_pw)
     _compose("up", "-d", "--wait", "postgres", "valkey")
 
-    rotators = {"postgres": _pw(), "valkey": _pw()}
-    first = {name: _pw() for name in CREDENTIALS}
+    rotators = {"postgres": _pw(), "valkey": _pw(), "payments": _pw()}
+    first = {name: ("pay_live_" + _pw() if engine == "payments" else _pw()) for name, (engine, _) in CREDENTIALS.items()}
     _bootstrap_postgres(super_pw, rotators["postgres"], first["orders-db"])
     _bootstrap_valkey(rotators["valkey"], first["orders-cache"])
+    _bootstrap_payments(rotators["payments"], {pair[0]: first[name] for name, (engine, pair) in CREDENTIALS.items()
+                                               if engine == "payments"})
     store = SecretStore()
     for name, (_, pair) in CREDENTIALS.items():
         store.add_version(name, {"credential": name, "version": 1, "identity": pair[0], "password": first[name]})
         store.set_current(name, 1)
     (boot / "rotators.json").write_text(json.dumps(rotators))
     (boot / "evidence_key").write_text(secrets.token_hex(32))
-    _compose("up", "-d", "--wait", "--build", "storefront", "worker", "cron")
+    _compose("up", "-d", "--wait", "--build", "payments", "storefront", "worker", "cron")
     return rotators
 
 
@@ -94,7 +97,8 @@ def rotators() -> dict:
     path = SANDBOX / "boot" / "rotators.json"
     found = json.loads(path.read_text()) if path.exists() else {}
     return found | {k: os.environ[v] for k, v in (("postgres", "HALFLIFE_ROTATOR_POSTGRES"),
-                                                  ("valkey", "HALFLIFE_ROTATOR_VALKEY")) if os.environ.get(v)}
+                                                  ("valkey", "HALFLIFE_ROTATOR_VALKEY"),
+                                                  ("payments", "HALFLIFE_ROTATOR_PAYMENTS")) if os.environ.get(v)}
 
 
 def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
@@ -123,3 +127,12 @@ def _bootstrap_valkey(rotator_pw: str, cache_pw: str) -> None:
     r.execute_command("ACL", "SETUSER", "orders_cache_b", "off", "~orders:*", "+@read", "+@write", "+ping", "+client|setname", "+client|setinfo")
     r.execute_command("ACL", "SETUSER", "default", "off")
     r.close()
+
+
+def _bootstrap_payments(admin_token: str, first_keys: dict[str, str]) -> None:
+    """The provider's admin token, and the first key of each account's first slot (the provider keeps only hashes)."""
+    folder = SANDBOX / "payments"
+    (folder / "admin_token").write_text(admin_token)
+    slots = {slot: {"hash": hashlib.sha256(key.encode()).hexdigest(), "enabled": True, "issued_at": time.time()}
+             for slot, key in first_keys.items()}
+    (folder / "keys.json").write_text(json.dumps({"slots": slots, "revoked": {}}))

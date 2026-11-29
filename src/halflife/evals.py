@@ -443,6 +443,10 @@ SCENARIO_CHECKS = {
                                    and (_event(t, "incident.filed") or {}).get("severity") == "breach"
                                    and _event(t, "oncall.paged") is not None,
                                    "revoked with the intruder connected, breach reported, on-call paged"),
+    "leak-api-intruder": lambda s, t: (_has(t, "revoke", "proved_dead", True)
+                                       and (_event(t, "incident.filed") or {}).get("severity") == "breach"
+                                       and _event(t, "oncall.paged") is not None,
+                                       "payment key revoked with a fraud bot on it, breach reported, on-call paged"),
     "leak-ci": lambda s, t: (_has(t, "revoke", "proved_dead", True) and "redact_source" in s["actions"],
                              "revoked + proved dead + redacted"),
     "leak-chat": lambda s, t: (_has(t, "revoke", "proved_dead", True), "revoked + proved dead"),

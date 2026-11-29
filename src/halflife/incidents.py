@@ -36,6 +36,8 @@ def merge_access(facts: dict, clients: list[dict]) -> None:
             o["sessions"] = max(o["sessions"], c.get("sessions", 0))
             o["statements"] = c.get("statements") or o["statements"]
             o["failed_logins_after_revoke"] = max(o["failed_logins_after_revoke"], c.get("failed_logins", 0))
+            if c.get("refunded"):  # money an outsider moved with a leaked payment key
+                o["refunded"] = max(o.get("refunded", 0.0), c["refunded"])
 
 
 def _alert(d: dict) -> str:

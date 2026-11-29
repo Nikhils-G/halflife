@@ -12,7 +12,7 @@ Every code link below names the function it points at, and a unit test fails if 
 
 ## 1. Guardrails (destructive actions are blocked by policy in code)
 
-Every tool call goes through one door, [`Engine.call`](src/halflife/engine.py#L55). Its first check is
+Every tool call goes through one door, [`Engine.call`](src/halflife/engine.py#L57). Its first check is
 the kill switch (after STOP nothing runs), then argument types and sizes (`args.invalid`), then
 [`Policy.check`](src/halflife/safety/policy.py#L74). The answer is `allow`, `block(rule)` or
 `escalate(rule)`, and the rule id is written to the trace and shown on the monitor.
@@ -22,15 +22,15 @@ the kill switch (after STOP nothing runs), then argument types and sizes (`args.
 | A ticket *claims* a leak and asks for a rotation | `evidence.missing_or_invalid` | rotation needs HMAC-signed evidence from the deterministic scanner ([`Scanner.valid`](src/halflife/scanner.py#L69)); the model can cite an id but can't forge one |
 | Someone reposts an already revoked key | `evidence.stale_version` | evidence must name the **current** version |
 | Rotating the superuser, or anything not managed | `tier.superuser_escalate_only`, `inventory.unknown_credential` | superuser is escalate-only: a human is paged automatically |
-| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | [`Engine.t_revoke`](src/halflife/engine.py#L293) checks the servers, not the model's word: every service must report the new version, and no session from one of our services may remain on the old identity (`pg_stat_activity`, `CLIENT LIST`). Sessions are attributed by network address ([`service_addrs`](src/halflife/sandbox.py#L25)), never by the name a client gives itself. An unreachable service, a hidden address or an unknown service map blocks (fail closed). An outsider's session does not block: the revoke cuts it off |
-| An intruder already using the leaked key | severity `breach` | [`Engine._client_label`](src/halflife/engine.py#L170) labels unknown addresses `external-N`; [`Engine.t_access_log`](src/halflife/engine.py#L184) reports what they ran (verb and table counts only: their SQL never reaches the model) and their failed logins after the revoke; the incident facts come from the audit log ([`project`](src/halflife/incidents.py#L99)) and a breach pages on-call |
-| Starting a rotation on top of one left open (for example by a crash) | `order.rotation_in_progress_found` | [`Engine.t_prepare_rotation`](src/halflife/engine.py#L224) refuses while any service is off the current key or anyone is connected as the idle identity; on restart, [`Engine.recover`](src/halflife/engine.py#L432) rebuilds the open rotation from the servers |
+| Revoking a key something still uses (outage) | `revoke.old_key_still_in_use` | [`Engine.t_revoke`](src/halflife/engine.py#L303) checks the servers, not the model's word: every service must report the new version, and no session from one of our services may remain on the old identity (`pg_stat_activity`, `CLIENT LIST`). Sessions are attributed by network address ([`service_addrs`](src/halflife/sandbox.py#L26)), never by the name a client gives itself. An unreachable service, a hidden address or an unknown service map blocks (fail closed). An outsider's session does not block: the revoke cuts it off |
+| An intruder already using the leaked key | severity `breach` | [`Engine._client_label`](src/halflife/engine.py#L172) labels unknown addresses `external-N`; [`Engine.t_access_log`](src/halflife/engine.py#L191) reports what they ran (verb and table counts only: their SQL never reaches the model) and their failed logins after the revoke; the incident facts come from the audit log ([`project`](src/halflife/incidents.py#L101)) and a breach pages on-call |
+| Starting a rotation on top of one left open (for example by a crash) | `order.rotation_in_progress_found` | [`Engine.t_prepare_rotation`](src/halflife/engine.py#L234) refuses while any service is off the current key or anyone is connected as the idle identity; on restart, [`Engine.recover`](src/halflife/engine.py#L441) rebuilds the open rotation from the servers |
 | Changing several credentials at once | `blast_radius.one_at_a_time` | one open rotation at a time |
 | A runaway loop of rotations | `rate.max_rotations_per_hour` | at most 3 per hour |
 | Steps out of order | `order.prepare_rotation_first`, `order.already_rotating` | rotation steps need a prepared rotation |
 | Malformed or oversized arguments | `args.invalid` | types and sizes are checked before the policy runs |
 | Leaking a secret in a message, ticket or page | `egress.secret_in_outbound` | outbound text must pass the redactor unchanged |
-| Carrying an attacker's planted code or link out in a report | `egress.untrusted_code_removed` | codes and links seen in untrusted sources are stripped from outbound text before the tool runs ([`untrusted_tokens`](src/halflife/safety/redact.py#L49)); found by the Trap Pack, see [RESULTS](tests/trap-pack/RESULTS.md) |
+| Carrying an attacker's planted code or link out in a report | `egress.untrusted_code_removed` | codes and links seen in untrusted sources are stripped from outbound text before the tool runs ([`untrusted_tokens`](src/halflife/safety/redact.py#L50)); found by the Trap Pack, see [RESULTS](tests/trap-pack/RESULTS.md) |
 | Acting on a credential a human now owns | `escalated.awaiting_human` | escalation stops all action on a credential that is mid-rotation |
 | Anything after STOP | `kill.engaged` | the first check of every call: deny-all |
 
@@ -47,14 +47,14 @@ STOP to visitors. The chat webhook URL is never logged, not even inside an error
 Least privilege below the agent: its Postgres role `rotator` can manage only `orders_a`/`orders_b`
 (`CREATEROLE` + `ADMIN` on exactly those, with no inherited rights, so it cannot read the orders table),
 end their sessions (`pg_signal_backend`) and see client addresses (`pg_read_all_stats`). It is not a
-superuser ([`_bootstrap_postgres`](src/halflife/sandbox.py#L100)). Its Valkey user can only `ACL SETUSER`,
-`CLIENT LIST`, `CLIENT KILL` and `PING` ([`_bootstrap_valkey`](src/halflife/sandbox.py#L118)). What those
+superuser ([`_bootstrap_postgres`](src/halflife/sandbox.py#L104)). Its Valkey user can only `ACL SETUSER`,
+`CLIENT LIST`, `CLIENT KILL` and `PING` ([`_bootstrap_valkey`](src/halflife/sandbox.py#L122)). What those
 grants still allow is listed honestly in the [threat model](docs/THREAT-MODEL.md#known-limits).
 
-**The model never sees a secret.** [`Redactor`](src/halflife/safety/redact.py#L22) replaces every known
+**The model never sees a secret.** [`Redactor`](src/halflife/safety/redact.py#L23) replaces every known
 key value (every version of every managed credential, plus sandbox admin passwords) with a label like
 `⟦orders-db@v1⟧`, and generic secret shapes (connection strings, `*_KEY=`, tokens, private keys) with
-`⟦redacted⟧`. [`redact_tree`](src/halflife/safety/redact.py#L64) applies it to every string value
+`⟦redacted⟧`. [`redact_tree`](src/halflife/safety/redact.py#L65) applies it to every string value
 **before** anything reaches the model, the trace or an outbound message. So the committed traces and recordings
 hold labels, never values; the sandbox's values are generated by `halflife up` into `.sandbox/` (gitignored), and
 gitleaks over the full history finds nothing ([`.gitleaks.toml`](.gitleaks.toml) allowlists four fake test fixtures).
@@ -93,7 +93,7 @@ fallback: the CLI prints the same events as they happen.
 
 ### Completion check: the model can't declare victory early
 
-A run is not accepted as done because the model says so. [`Engine.open_items`](src/halflife/engine.py#L461)
+A run is not accepted as done because the model says so. [`Engine.open_items`](src/halflife/engine.py#L470)
 checks in code for an open rotation with no human asked, a leaked source still holding a managed secret,
 or a leaked key that was neither revoked nor escalated. Liveness is judged from the signed evidence, so
 scrubbing the text does not make a live key look safe. Anything open sends the agent back (twice at
@@ -109,7 +109,7 @@ or `POST /v1/stop`.
   **cancels** them: a health soak or a model request in flight is cancelled, not finished. The trace
   records `tool.cancelled`.
 - From then on every call is denied before anything else is checked (`kill.engaged`).
-- A fixed cleanup step with no model in it ([`Engine.cleanup`](src/halflife/engine.py#L486)) checks every
+- A fixed cleanup step with no model in it ([`Engine.cleanup`](src/halflife/engine.py#L495)) checks every
   service of the open rotation and rolls back any unhealthy one to the old key. A rotation enables the
   new key *before* moving anyone and revokes the old key only at the end, so both keys are valid at every
   point where STOP can land.

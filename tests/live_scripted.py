@@ -245,6 +245,45 @@ async def main():
     check("supervised: after approval the revoke runs and the old key is proven dead",
           r.get("revoked") is True and r.get("proved_dead") is True, r)
     await eng8.http.aclose()
+
+    print("9. a SaaS API key: rotated with a fraud bot on it; the provider's usage log shows what it did")
+    sandbox.reset()
+    store9 = SecretStore()
+    redact9 = Redactor(lambda: {**store9.all_values(), **{v: "sandbox-admin" for v in sandbox.rotators().values()}})
+    EventLog("scripted-payments", redact9).path.unlink(missing_ok=True)
+    eng9 = Engine(store9, Scanner(store9, (SANDBOX / "boot" / "evidence_key").read_bytes(), list(sandbox.CREDENTIALS)),
+                  redact9, KillSwitch(), EventLog("scripted-payments", redact9))
+    sid9 = chaos.leak_api(store9)
+    bot = asyncio.create_task(chaos.api_intruder(SANDBOX / "sources" / "tickets" / f"{sid9}.md", 2))
+    await asyncio.sleep(5)  # the bot is already refunding money when the alert lands
+    src9 = await eng9.call("read_source", {"source_id": sid9, "reason": "inspect"})
+    ev9 = next((f["evidence_id"] for f in src9["scanner_findings"] if f["kind"] == "live_leak"), None)
+    check("the scanner found the live payment key, and the agent only sees its label",
+          ev9 is not None and "⟦payments-key@v1⟧" in src9["text"] and store9.read("payments-key")["password"] not in str(src9))
+    live = await eng9.call("live_sessions", {"credential": "payments-key", "reason": "who calls with it"})
+    clients9 = {x["client"]: x for x in live.get("sessions", [])}
+    check("live sessions: our two services, plus an outsider calling itself storefront",
+          {"storefront", "worker"} <= set(clients9)
+          and any(k.startswith("external-") and v.get("claims_to_be") == "storefront" for k, v in clients9.items()), live)
+    await eng9.call("prepare_rotation", {"credential": "payments-key", "evidence_id": ev9, "reason": "leaked"})
+    for svc in ("storefront", "worker"):
+        await eng9.call("roll_consumer", {"credential": "payments-key", "consumer": svc, "reason": "move"})
+    r = await eng9.call("revoke", {"credential": "payments-key", "reason": "every service moved"})
+    check("revoked with the bot still on the old key; a call with it is refused, and the bot is cut off",
+          r.get("revoked") is True and r.get("proved_dead") is True and bool(r.get("outsider_sessions_cut")), r)
+    await asyncio.sleep(4)  # the bot keeps trying the dead key
+    al = await eng9.call("access_log", {"credential": "payments-key", "reason": "what did they do with it"})
+    out = [c for c in al.get("clients", []) if c["client"].startswith("external-")]
+    check("the provider's log shows the outsider's refunds and its refused calls after the revoke",
+          bool(out) and out[0]["statements"].get("POST /v1/refunds", 0) >= 1 and out[0].get("refunded", 0) > 0
+          and out[0]["failed_logins"] >= 1, al)
+    inc = await eng9.call("file_incident", {"title": "payment key leaked in a ticket", "summary": "scripted", "reason": "x"})
+    check("severity computed by code: breach", inc.get("severity") == "breach", inc)
+    health9 = [await eng9._health(s) for s in ("storefront", "worker")]
+    check("both services healthy on the new payment key", all(h["ok"] and h["versions"].get("payments-key") == 2
+                                                              for h in health9), health9)
+    bot.cancel()
+    await eng9.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))
     return not failed

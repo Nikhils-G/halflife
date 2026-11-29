@@ -14,7 +14,7 @@ import time
 import httpx
 
 from . import accesslog, github, incidents, sandbox
-from .drivers import PostgresDriver, ValkeyDriver
+from .drivers import PaymentsDriver, PostgresDriver, ValkeyDriver
 from .safety.policy import OUTBOUND_TEXT, Policy
 from .safety.redact import PATTERNS, redact_tree, strip_tokens, untrusted_tokens
 from .secret_store import SANDBOX
@@ -39,7 +39,9 @@ class Engine:
     def __init__(self, store, scanner, redactor, kill, log):
         self.store, self.scanner, self.redact, self.kill, self.log = store, scanner, redactor, kill, log
         rot = sandbox.rotators()
-        self.drivers = {"postgres": PostgresDriver(rot["postgres"]), "valkey": ValkeyDriver(rot["valkey"])}
+        # an older sandbox has no payments token yet: that credential then fails its calls, the rest still work
+        self.drivers = {"postgres": PostgresDriver(rot["postgres"]), "valkey": ValkeyDriver(rot["valkey"]),
+                        "payments": PaymentsDriver(rot.get("payments", ""))}
         self.policy = Policy(sandbox.INVENTORY, scanner, store, kill, redactor)
         self.http = httpx.AsyncClient(timeout=15)
         self._calls = itertools.count(1)
@@ -181,11 +183,16 @@ class Engine:
                 return _label(credential, v)
         return f"{credential}@unknown"
 
+    def _has_access_log(self, credential: str | None) -> bool:
+        """Database logins are in the server log; an API provider keeps a usage log. A cache has neither."""
+        engine = sandbox.CREDENTIALS.get(credential or "", ("",))[0]
+        return engine == "postgres" or hasattr(self.drivers.get(engine), "usage")
+
     async def t_access_log(self, credential: str):
-        """Who used this database key since it was exposed: sessions, statement counts, failed logins."""
-        if sandbox.CREDENTIALS.get(credential, ("",))[0] != "postgres":
-            raise ValueError(f"the access log covers database credentials; use live_sessions for {credential}")
-        _, pair = sandbox.CREDENTIALS[credential]
+        """Who used this key since it was exposed: sessions or calls, what they ran, refused attempts."""
+        if not self._has_access_log(credential):
+            raise ValueError(f"no access log for {credential}: it covers database and API keys; use live_sessions")
+        engine, pair = sandbox.CREDENTIALS[credential]
         # this incident's key: the latest leak of the credential, its own login, since it was exposed. An earlier
         # leak of the other login (already revoked, perhaps still being retried by an intruder) is another incident.
         latest = max((e for e in self.scanner.evidence.values() if e.credential == credential),
@@ -195,14 +202,17 @@ class Engine:
             identities, key = {self.store.read(credential, latest.version)["identity"]}, _label(credential, latest.version)
         else:
             since, identities, key = time.time() - 900, set(pair), None
-        lines = await asyncio.to_thread(accesslog.read_postgres, since)
         services = sandbox.service_addrs()
         # when our proof logins ran: kept with the revoked key on disk, so a restart can't turn them into an outsider
         proof = max((self.store.read(credential, v).get("proof_at") or 0
                      for v in range(1, self.store.current_version(credential) + 1)), default=0)
-        clients = accesslog.summarise(lines, identities, lambda addr: self._client_label(addr, services),
-                                      None if services is None else set(sandbox.SERVICES),
-                                      proof + 1.0 if proof else None)  # our own proof login is not an outsider
+        label, known = (lambda addr: self._client_label(addr, services)), None if services is None else set(sandbox.SERVICES)
+        if engine == "postgres":
+            lines = await asyncio.to_thread(accesslog.read_postgres, since)
+            clients = accesslog.summarise(lines, identities, label, known, proof + 1.0 if proof else None)
+        else:
+            rows = await self.drivers[engine].usage(sorted(identities), since)
+            clients = accesslog.summarise_http(rows, label, known, proof + 1.0 if proof else None)
         return {"credential": credential, **({"key": key} if key else {}),
                 "since": time.strftime("%H:%M:%S", time.localtime(since)), "clients": clients,
                 "note": "failed_logins after a revoke mean someone else still holds the old key"}
@@ -358,8 +368,7 @@ class Engine:
         # the facts come from the audit log, not from the model
         facts = incidents.project(incidents.current_run(self.log.path))
         cred = credential if credential in sandbox.CREDENTIALS else facts["credential"]
-        if cred and sandbox.CREDENTIALS[cred][0] == "postgres" and any(
-                e.credential == cred for e in self.scanner.evidence.values()):
+        if cred and self._has_access_log(cred) and any(e.credential == cred for e in self.scanner.evidence.values()):
             try:  # code asks the server who used the key, whether or not the model thought to
                 incidents.merge_access(facts, (await self.t_access_log(cred))["clients"])
                 incidents.finalise(facts)
