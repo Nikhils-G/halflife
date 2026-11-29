@@ -559,6 +559,79 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
             raise HTTPException(404, "not kept: only the newest 300 traces are")
         return found[0].read_text()
 
+    # ---------------------------------------------------------------- system check, drift, badge
+    class Check(BaseModel):
+        id: str = Field(examples=["service:cron"])
+        title: str = Field(examples=["Service cron answers"])
+        ok: bool | None = Field(description="true: works. false: will not work until fixed. null: a note, or not "
+                                            "checkable without changing an account.")
+        detail: str
+        fix: str = Field(description="What to do, when there is something to do.")
+
+    class Doctor(BaseModel):
+        checked_at: float = Field(description="When these checks ran (Unix seconds); results are reused for 15 s.")
+        checks: list[Check]
+
+    class Drift(BaseModel):
+        credential: str = Field(examples=["orders-db"])
+        service: str = Field(examples=["cron"])
+        snippet: str = Field(description="The halflife.toml lines that put it on record.",
+                             examples=['[credentials.orders-db]\nconsumers_on_record = ["storefront", "worker", "cron"]'])
+
+    cached: dict[str, tuple[float, object]] = {}
+
+    async def once_per(key: str, seconds: float, make):
+        hit = cached.get(key)
+        if hit and time.time() - hit[0] < seconds:
+            return hit[1]
+        value = await make()
+        cached[key] = (time.time(), value)
+        return value
+
+    @api.get("/doctor", response_model=Doctor, tags=["Operations"], summary="System check")
+    async def doctor_check() -> dict:
+        """Read-only checks that halflife.toml matches the systems it describes: engines reachable, the rotator
+        allowed to manage each login, every service answering and reporting the keys it uses, service addresses
+        known, the evidence key present, chat alerts configured. Nothing is changed; results are reused for 15 s."""
+        from . import doctor
+
+        async def make():
+            return {"checked_at": round(time.time(), 3), "checks": await doctor.run(http=http)}
+        return await once_per("doctor", 15, make)
+
+    @api.get("/drift", response_model=list[Drift], tags=["Credentials"], summary="Inventory drift")
+    async def drift() -> list[dict]:
+        """Services that use a credential but are not on record for it, each with the halflife.toml lines that fix
+        the record. Asked live from each service; Halflife still moves them in a rotation."""
+        from . import doctor
+
+        return await once_per("drift", 15, lambda: doctor.drift(http=http))
+
+    def badge_svg(left: str, right: str) -> str:
+        from xml.sax.saxutils import escape
+
+        q = {'"': "&quot;"}
+        lw, rw = 7 * len(left) + 12, 7 * len(right) + 12  # about 7 px a character at 11 px
+        label = escape(f"{left}: {right}", q)
+        return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{lw + rw}" height="20" role="img" aria-label="{label}">'
+                f'<title>{label}</title><clipPath id="r"><rect width="{lw + rw}" height="20" rx="3" fill="#fff"/></clipPath>'
+                f'<g clip-path="url(#r)"><rect width="{lw}" height="20" fill="#555"/>'
+                f'<rect x="{lw}" width="{rw}" height="20" fill="#2e7d32"/></g>'
+                f'<g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">'
+                f'<text x="{lw / 2}" y="14">{escape(left)}</text><text x="{lw + rw / 2}" y="14">{escape(right)}</text></g></svg>')
+
+    @ops.get("/badge.svg", response_class=PlainTextResponse, tags=["Operations"], summary="A live badge",
+             responses={200: {"content": {"image/svg+xml": {}}}})
+    async def badge() -> PlainTextResponse:
+        """A small image for a README: keys revoked and proven dead since launch, and the median time to revoke,
+        from the hash-chained ledger."""
+        root = SANDBOX / "ledger"
+        s = ledger_summary(ledger_entries(root), root)
+        right = str(s["keys_revoked_and_proven_dead"]) + (
+            f" · median {round(s['median_seconds_to_revoke'])} s" if s["median_seconds_to_revoke"] is not None else "")
+        return PlainTextResponse(badge_svg("leaks killed", right), media_type="image/svg+xml",
+                                 headers={"Cache-Control": "max-age=60"})
+
     @api.get("/services", response_model=list[Service], tags=["Credentials"], summary="Who holds which key")
     async def services() -> list[dict]:
         """Each service's health and the key version it is using right now for every credential, asked live from

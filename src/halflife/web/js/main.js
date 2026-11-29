@@ -10,6 +10,7 @@ import { createStore } from './store.js';
 import { connect } from './stream.js';
 import { drafts } from './components/ask.js';
 import { empty } from './components/state.js';
+import { initPalette } from './components/palette.js';
 import { activity } from './views/activity.js';
 import { connect as connectView } from './views/connect.js';
 import { incident } from './views/incident.js';
@@ -178,4 +179,5 @@ connect(store, (state) => {
 
 window.addEventListener('beforeunload', (e) => { if (drafts.any()) e.preventDefault(); }); // an unsent answer is not lost silently
 setInterval(tickTimes, 30000);
+initPalette(ctx); // ⌘K, the g-shortcuts, the help sheet and the alerts on this device
 route();

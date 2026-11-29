@@ -659,7 +659,8 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
                                   "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace",
-                                  "/v1/incidents/{incident_id}/report.md", "/v1/agent"}  # the dashboard's own
+                                  "/v1/incidents/{incident_id}/report.md", "/v1/agent", "/v1/doctor", "/v1/drift",
+                                  "/badge.svg"}  # the dashboard's own
     # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]

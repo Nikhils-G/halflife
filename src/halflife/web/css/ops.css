@@ -1,0 +1,49 @@
+/* Operating it: the system check, inventory drift, the command palette, the help sheet and device alerts.
+   Built only from tokens.css, like app.css. */
+
+/* a section header that carries a button: centred, so the button and the heading line up; it wraps when narrow */
+.section > header.withaction { align-items: center; flex-wrap: wrap; row-gap: var(--s1); }
+.section > header.withaction .btn { height: 26px; }
+
+/* the system check: verdict, what was checked, what was found and what to do */
+.row.check { grid-template-columns: 80px minmax(0, 260px) minmax(0, 1fr); align-items: start; padding-top: var(--s2); padding-bottom: var(--s2); }
+.row.check > .status { margin-top: 1px; }
+.row.check .fix { display: block; margin-top: 2px; color: var(--text); font-size: var(--fs-sm); }
+.row.check .fix b { font-weight: 600; }
+.drift { display: grid; gap: var(--s2); padding: var(--s4) var(--s2) var(--s2); border-bottom: 1px solid var(--line); }
+.drift h3 { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.drift p { max-width: var(--measure); }
+.driftitem { display: grid; gap: var(--s2); margin-top: var(--s2); }
+
+/* the command palette: a search field over one list, anchored near the top like a spotlight */
+dialog.palette { margin: 12vh auto auto; width: min(560px, calc(100vw - 2 * var(--s4))); max-width: none; padding: 0; overflow: hidden; }
+.palette-input { width: 100%; height: 48px; padding: 0 var(--s4); border: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: var(--fs-md); }
+.palette-input:focus-visible { outline: none; border-bottom-color: var(--accent); }
+.palette-list { list-style: none; margin: 0; padding: var(--s1) 0; max-height: min(420px, 55vh); overflow: auto; }
+.palette-item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: var(--row); padding: 0 var(--s4); cursor: pointer; color: var(--text-2); }
+.palette-item .ic { color: var(--text-3); }
+.palette-item[aria-selected="true"] { background: var(--accent-wash); color: var(--text); }
+.palette-item[aria-selected="true"] .ic { color: var(--accent); }
+.palette-empty { padding: var(--s4); color: var(--text-3); }
+.palette-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); padding: var(--s2) var(--s4); border-top: 1px solid var(--line); background: var(--bg-subtle); }
+
+/* the help sheet */
+dialog.help { width: min(440px, calc(100vw - 2 * var(--s4))); }
+.shortcuts { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s2) var(--s3); margin: var(--s4) 0 0; align-items: center; }
+.shortcuts dd { margin: 0; color: var(--text-2); }
+.keys { display: inline-flex; gap: var(--s1); }
+kbd { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--bg); color: var(--text); font: 500 var(--fs-xs) var(--mono); }
+
+/* alerts on this device: the bell shows its state with colour and aria-pressed */
+#alerts.on { color: var(--accent); border-color: var(--accent); background: var(--accent-wash); }
+/* the rail foot holds a link and two icon buttons in 208 px: keep the link on one line */
+.railfoot { gap: var(--s1); }
+.railfoot a.plain { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.railfoot .iconbtn { width: 26px; height: 26px; }
+
+@media (max-width: 860px) {
+  .row.check { grid-template-columns: 72px minmax(0, 1fr); row-gap: 2px; }
+  .row.check > :last-child { grid-column: 2; }
+  .section > header.withaction .btn { margin-left: auto; }
+  .section > header.withaction .aside { display: block; order: 3; flex-basis: 100%; margin-left: 0; }
+}

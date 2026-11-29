@@ -20,11 +20,17 @@ dependencies = [
 [project.scripts]
 halflife = "halflife.cli:main"
 
+[project.optional-dependencies]
+mcp = [
+    "mcp==2.3.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.1,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "mcp==2.3.0",
     "pytest>=9.2.0",
 ]
