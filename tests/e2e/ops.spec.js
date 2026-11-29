@@ -152,6 +152,7 @@ test('alerts on this device: a notification for a new leak and a new question, a
 });
 
 test('a palette opened before the server says what you may do stays open when the page redraws', async ({ page }) => {
+  /** @type {(value?: unknown) => void} */
   let answer = () => {};
   const late = new Promise((resolve) => { answer = resolve; });
   await mock(page, { '/v1/session': async (/** @type {any} */ route) => { await late; return route.fulfill({ json: fixtures['/v1/session'] }); } });
