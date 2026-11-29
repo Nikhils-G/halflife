@@ -5,6 +5,12 @@ import { secs, when } from '../format.js';
 
 /** @typedef {import('../types.js').IncidentSummary} IncidentSummary */
 
+/** The status line that opens Overview and Activity. @param {import('../types.js').Headline} hl */
+export function headlineNode(hl) {
+  return h('div', { class: 'headline ' + hl.tone }, h('span', { class: 'mark' }, icon(hl.icon)),
+    h('div', null, h('h2', { text: hl.title }), h('p', { text: hl.sub.length > 200 ? hl.sub.slice(0, 200) + '…' : hl.sub })));
+}
+
 /** @param {string} sev */
 export function severity(sev) {
   if (sev === 'breach') return status('critical', 'alert', 'Breach');

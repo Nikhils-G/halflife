@@ -1,12 +1,12 @@
 // Overview: for the person on call. In order: is something wrong, does it need me, what happened lately,
 // who holds which key. One line of figures, no tiles.
 
-import { h, icon, replace } from '../dom.js';
+import { h, replace } from '../dom.js';
 import { api } from '../api.js';
 import { resource } from '../resource.js';
 import { bind, empty, skeleton } from '../components/state.js';
 import { ask } from '../components/ask.js';
-import { incidentRow, keymap } from '../components/rows.js';
+import { headlineNode, incidentRow, keymap } from '../components/rows.js';
 import { exposureWindow } from '../components/window.js';
 import { money, secs } from '../format.js';
 
@@ -29,9 +29,7 @@ export function overview(ctx) {
 
   function paint() {
     const m = ctx.store.model;
-    const hl = m.headline;
-    replace(headline, h('div', { class: 'headline ' + hl.tone }, h('span', { class: 'mark' }, icon(hl.icon)),
-      h('div', null, h('h2', { text: hl.title }), h('p', { text: hl.sub.length > 200 ? hl.sub.slice(0, 200) + '…' : hl.sub }))));
+    replace(headline, headlineNode(m.headline));
     const group = m.groups[m.groups.length - 1];
     const w = group?.window ?? m.lastWindow;
     if (w !== drawn || (w && !w.end)) {

@@ -10,13 +10,18 @@ import { createStore } from './store.js';
 import { connect } from './stream.js';
 import { drafts } from './components/ask.js';
 import { empty } from './components/state.js';
+import { activity } from './views/activity.js';
+import { connect as connectView } from './views/connect.js';
 import { incident } from './views/incident.js';
+import { incidents } from './views/incidents.js';
+import { keys } from './views/keys.js';
 import { overview, waitingCount } from './views/overview.js';
+import { safety } from './views/safety.js';
 
 /**
  * @typedef {{node: HTMLElement, title: string, parent?: {title: string, href: string}, destroy: () => void}} View
  * @typedef {{store: ReturnType<typeof createStore>, session: () => import('./types.js').Session, snapshot: boolean,
- *   questions: ReturnType<typeof resource<import('./types.js').Question[]>>}} Context
+ *   questions: ReturnType<typeof resource<import('./types.js').Question[]>>, confirmStop: () => void}} Context
  */
 
 const query = new URLSearchParams(location.search);
@@ -39,11 +44,11 @@ let session = { public: false, can_stop: false, can_answer: false, can_leak: fal
 const store = createStore();
 const questions = resource((s) => api.questions(s), { every: snapshot ? 0 : 4000 });
 /** @type {Context} */
-const ctx = { store, session: () => session, snapshot, questions };
+const ctx = { store, session: () => session, snapshot, questions, confirmStop };
 
 // ---------------------------------------------------------------- routes
 /** @type {Record<string, (ctx: Context, param: string) => View>} */
-const routes = { overview: (c) => overview(c), incident: (c, id) => incident(c, id) };
+const routes = { overview, activity, incidents, incident, keys, safety, connect: connectView };
 /** @type {View|null} */
 let view = null;
 let first = true;
@@ -72,6 +77,7 @@ window.addEventListener('hashchange', () => route());
 
 // ---------------------------------------------------------------- what this visitor may do
 const dialog = /** @type {HTMLDialogElement} */ ($('#dialog'));
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); // a click on the backdrop closes it
 
 function confirmStop() {
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
@@ -88,6 +94,7 @@ function confirmStop() {
       go.disabled = false;
     }
   });
+  dialog.className = '';
   replace(dialog,
     h('h2', { id: 'dialog-title', text: 'Stop the agent?' }),
     h('p', { text: 'Every pending call is cancelled, not finished, and nothing else runs until Halflife is restarted. Services stay on a working key. A leaked key that is not yet revoked stays valid.' }),
