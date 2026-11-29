@@ -252,6 +252,28 @@
    "waiting_for_human": true
   }
  ],
+ "/v1/doctor": {
+  "checked_at": 1795900000.0,
+  "checks": [
+   {"detail": "halflife.toml: 2 rotated credentials, 3 services", "fix": "", "id": "config", "ok": true, "title": "Config loads"},
+   {"detail": "127.0.0.1:15432 answers", "fix": "", "id": "engine:postgres", "ok": true, "title": "Engine postgres reachable"},
+   {"detail": "127.0.0.1:16379 answers", "fix": "", "id": "engine:valkey", "ok": true, "title": "Engine valkey reachable"},
+   {"detail": "orders_a and orders_b exist", "fix": "", "id": "identities:orders-db", "ok": true, "title": "orders-db: both logins exist"},
+   {"detail": "it administers both logins and nothing else is needed", "fix": "", "id": "rotator:orders-db", "ok": true, "title": "Rotator may manage orders-db"},
+   {"detail": "it logs in and can list sessions; its right to change accounts can't be checked without changing one, so the first rotation proves it", "fix": "", "id": "rotator:orders-cache", "ok": null, "title": "Rotator may manage orders-cache"},
+   {"detail": "Valkey accounts can't be listed with the rotator's least privilege; a rotation proves them", "fix": "", "id": "identities:orders-cache", "ok": null, "title": "orders-cache: both logins exist"},
+   {"detail": "addresses known for 3 services", "fix": "", "id": "addresses", "ok": true, "title": "Halflife can tell our sessions from an outsider's"},
+   {"detail": "orders-db v2 · orders-cache v2", "fix": "", "id": "service:storefront", "ok": true, "title": "Service storefront answers"},
+   {"detail": "orders-db v2 · orders-cache v1", "fix": "", "id": "service:worker", "ok": true, "title": "Service worker answers"},
+   {"detail": "orders-db v2", "fix": "", "id": "service:cron", "ok": true, "title": "Service cron answers"},
+   {"detail": "cron uses orders-db but is not on record. Halflife still moves it (it checks live), but the record is out of date", "fix": "Add the consumers shown under Drift to halflife.toml.", "id": "inventory", "ok": null, "title": "The inventory lists every service that uses a key"},
+   {"detail": "the signing key is present", "fix": "", "id": "evidence-key", "ok": true, "title": "Scanner evidence can be signed"},
+   {"detail": "not configured: alerts stay in the dashboard", "fix": "Set HALFLIFE_NOTIFY_WEBHOOK to a Slack incoming webhook, or a Discord webhook URL ending in /slack.", "id": "notify", "ok": null, "title": "Alerts reach a chat channel"}
+  ]
+ },
+ "/v1/drift": [
+  {"credential": "orders-db", "service": "cron", "snippet": "[credentials.orders-db]\nconsumers_on_record = [\"storefront\", \"worker\", \"cron\"]"}
+ ],
  "/v1/escalations": [
   {
    "answered": false,

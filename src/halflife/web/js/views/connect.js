@@ -1,10 +1,77 @@
 // Connect: how leaks reach Halflife and how its alerts reach people. Each integration shows its real state.
 
 import { announce, h, icon, status } from '../dom.js';
-import { api, token } from '../api.js';
+import { api, request, token } from '../api.js';
 import { describe } from '../errors.js';
+import { clock, plural } from '../format.js';
 import { resource } from '../resource.js';
 import { bind, skeleton } from '../components/state.js';
+
+/**
+ * @typedef {{id: string, title: string, ok: boolean|null, detail: string, fix: string}} Check
+ * @typedef {{checked_at: number, checks: Check[]}} Doctor
+ * @typedef {{credential: string, service: string, snippet: string}} Drift
+ */
+
+/** ok → how the row says it: works, will not work until fixed, or a note. */
+const VERDICT = /** @type {Record<string, [import('../types.js').Tone, string, string]>} */ ({
+  true: ['good', 'check', 'Pass'], false: ['critical', 'x', 'Fail'], null: ['neutral', 'minus', 'Note'],
+});
+
+/** @param {Check} c */
+function checkRow(c) {
+  const [tone, mark, word] = VERDICT[String(c.ok)];
+  return h('li', { class: 'row check' }, status(tone, mark, word), h('span', { class: 'name', text: c.title }),
+    h('span', null, h('span', { class: 'muted', text: c.detail }),
+      c.fix && c.ok !== true && h('span', { class: 'fix' }, h('b', { text: c.ok === false ? 'Fix: ' : 'Tip: ' }), c.fix)));
+}
+
+/** Read-only checks of the config against the real systems, and the services the inventory forgot. */
+function systemCheck() {
+  const doctor = resource((s) => /** @type {Promise<Doctor>} */ (request('/v1/doctor', { signal: s, timeout: 20000 })));
+  const drift = resource((s) => /** @type {Promise<Drift[]>} */ (request('/v1/drift', { signal: s, timeout: 20000 })));
+  const summary = h('span', { class: 'aside', role: 'status' });
+  const again = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn', type: 'button' }, icon('refresh'), 'Run again'));
+  again.addEventListener('click', async () => {
+    again.disabled = true;
+    await Promise.all([doctor.refresh(), drift.refresh()]);
+    again.disabled = false;
+    announce('System check finished');
+  });
+  const box = h('div');
+  const driftBox = h('div');
+  const unsub = [
+    bind(box, doctor, {
+      what: 'the system check',
+      loading: () => skeleton(6, [8, 22, 50]),
+      render: (d) => {
+        const n = (/** @type {boolean|null} */ ok) => d.checks.filter((c) => c.ok === ok).length;
+        summary.textContent = `${n(true)} passed · ${plural(n(false), 'failed', 'failed')} · ${plural(n(null), 'note')} · checked ${clock(d.checked_at)}`;
+        return h('ul', { class: 'rows' }, ...d.checks.map(checkRow));
+      },
+    }),
+    bind(driftBox, drift, {
+      what: 'the inventory drift',
+      loading: () => document.createDocumentFragment(),
+      isEmpty: (list) => !list.length,
+      empty: () => document.createDocumentFragment(), // nothing forgotten: nothing to say
+      render: (list) => {
+        /** @type {Record<string, Drift[]>} */
+        const byCredential = {};
+        for (const d of list) (byCredential[d.credential] ||= []).push(d);
+        return h('div', { class: 'drift' }, h('h3', { text: 'Drift: services the inventory forgot' }),
+          h('p', { class: 'muted', text: 'These services use a key they are not on record for. Halflife still moves them in a rotation, because it asks every service live, but the record is out of date. Add them:' }),
+          ...Object.entries(byCredential).map(([cred, rows]) => h('div', { class: 'driftitem' },
+            h('p', null, ...rows.flatMap((r, i) => [i ? ', ' : '', h('b', { text: r.service })]), ` ${rows.length === 1 ? 'uses' : 'use'} `,
+              h('span', { class: 'mono', text: cred }), ' but ', rows.length === 1 ? 'is' : 'are', ' not on record.'),
+            command(rows[0].snippet))));
+      },
+    }),
+  ];
+  const node = h('section', { class: 'section', 'aria-labelledby': 'h-system' },
+    h('header', { class: 'withaction' }, h('h2', { id: 'h-system', text: 'System check' }), summary, again), box, driftBox);
+  return { node, destroy() { unsub.forEach((u) => u()); doctor.stop(); drift.stop(); } };
+}
 
 /** A command to copy. @param {string} text */
 function command(text) {
@@ -97,5 +164,12 @@ export function connect(ctx) {
     },
   });
 
-  return { node: h('section', { class: 'section', 'aria-label': 'Integrations' }, box), title: 'Connect', destroy() { unsub(); unsubHealth(); state.stop(); health.stop(); } };
+  const check = systemCheck();
+  return {
+    node: h('div', { class: 'stack' }, check.node,
+      h('section', { class: 'section', 'aria-labelledby': 'h-integrations' },
+        h('header', null, h('h2', { id: 'h-integrations', text: 'Integrations' })), box)),
+    title: 'Connect',
+    destroy() { unsub(); unsubHealth(); state.stop(); health.stop(); check.destroy(); },
+  };
 }
