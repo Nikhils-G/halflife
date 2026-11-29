@@ -25,7 +25,8 @@
  *   rollbacks: number, escalations: number, policy_blocks: number, seconds_to_revoke: number|null, cost_inr: number}} Scorecard
  * @typedef {Omit<IncidentSummary, 'outsiders'> & {summary?: string, revoked_at?: number|null, new_key?: string|null,
  *   moved?: string[], scrubbed?: string[], outsiders: Record<string, Outsider>, timeline: TimelineEntry[],
- *   report_markdown: string, scorecard?: Scorecard|null, fix?: Fix|null}} Incident
+ *   report_markdown: string, scorecard?: Scorecard|null, fix?: Fix|null, rechecks?: Recheck[]|null}} Incident
+ * @typedef {{at: number, still_dead: boolean|null, services_ok: boolean, minutes_after_revoke?: number|null}} Recheck
  * @typedef {{proposed?: boolean, where?: string, branch?: string|null, commit?: string|null, files?: string[]|null,
  *   pr?: number|null, pr_url?: string|null, reason?: string|null, diff?: string}} Fix
  * @typedef {{credential: string, version: number, state: 'current'|'old'|'revoked', in_inventory: boolean}} KeyInUse
@@ -36,7 +37,7 @@
  * @typedef {{id: string, asked_at: number, credential?: string|null, update?: boolean, question: string, answered: boolean}} Question
  * @typedef {{rule: string, description: string, blocked: number}} Rule
  * @typedef {{ok: boolean, records: number, detail: string, run: string}} Audit
- * @typedef {{public: boolean, findings_auth: string, chat_alerts: boolean, github_actions?: string|null}} Integrations
+ * @typedef {{public: boolean, findings_auth: string, chat_alerts: boolean, github_actions?: string|null, events_webhook?: boolean}} Integrations
  *
  * @typedef {{seq: number, ts: number, run: string, type: string, data: Record<string, any>}} AuditEvent
  *

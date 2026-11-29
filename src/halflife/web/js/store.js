@@ -191,6 +191,17 @@ export function reduce(m, e) {
     case 'watch.retry':
       push(m, e, { icon: 'refresh', text: `Retrying ${d.source_id}: the rotation that held it is finished` });
       return true;
+    case 'recheck.done': { // the second proof, minutes after a revoke
+      const fine = d.still_dead === true && d.services_ok;
+      const when = `${d.minutes_after_revoke} min after the revoke` + (d.incident ? ` (${d.incident})` : '');
+      push(m, e, fine ? { tone: 'good', icon: 'check', text: `${d.key} still dead: re-checked ${when}, every service healthy on the new key` }
+        : { tone: 'critical', icon: 'alert', text: `Re-check of ${d.key} failed ${when}: ` + (d.still_dead === false ? 'a login with it WORKS AGAIN'
+          : d.still_dead == null ? 'it could not be tried' : `not healthy on the new key: ${list(d.services_not_ok || [])}`) + '. On-call paged', detail: d });
+      return true;
+    }
+    case 'events_webhook.failed':
+      push(m, e, { tone: 'warning', icon: 'send', text: `An event (${d.event}) did not reach your event webhook: ${d.error}` });
+      return true;
     case 'oncall.answer':
       push(m, e, { tone: 'good', icon: 'phone', text: `On-call answered about ${d.credential}` });
       return true;

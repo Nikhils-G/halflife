@@ -13,6 +13,14 @@ import { bind, skeleton } from '../components/state.js';
  * @typedef {{credential: string, service: string, snippet: string}} Drift
  */
 
+/** How a receiver checks that an event came from Halflife (docs/API.md, Event webhook). */
+const VERIFY = `import hashlib, hmac
+
+def from_halflife(body: bytes, signature: str, secret: str) -> bool:
+    # body: the raw request body; signature: the X-Halflife-Signature header
+    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)`;
+
 /** ok → how the row says it: works, will not work until fixed, or a note. */
 const VERDICT = /** @type {Record<string, [import('../types.js').Tone, string, string]>} */ ({
   true: ['good', 'check', 'Pass'], false: ['critical', 'x', 'Fail'], null: ['neutral', 'minus', 'Note'],
@@ -128,6 +136,24 @@ export function connect(ctx) {
     return h('div', { class: 'form-actions' }, button, out);
   }
 
+  function testEventButton() {
+    const out = h('span', { class: 'hint', role: 'status' });
+    const button = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn', type: 'button' }, icon('send'), 'Send a test event'));
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      out.textContent = 'Sending…';
+      try {
+        const r = await api.testEvent();
+        out.replaceChildren(r.delivered ? status('good', 'check', `Delivered: ${r.detail}`) : status('critical', 'x', `Not delivered: ${r.detail}`));
+      } catch (err) {
+        const d = describe(err, 'the test event');
+        out.textContent = `${d.title}. ${d.body}`;
+      }
+      button.disabled = false;
+    });
+    return h('div', { class: 'form-actions' }, button, out);
+  }
+
   const unsub = bind(box, state, {
     what: 'the integrations',
     loading: () => skeleton(4, [18, 60]),
@@ -149,6 +175,13 @@ export function connect(ctx) {
           i.chat_alerts ? status('good', 'check', 'Connected') : status('neutral', 'minus', 'Not connected'),
           i.chat_alerts ? 'Breaches, questions for on-call and stops are posted to your channel as they happen.'
             : 'Set HALFLIFE_NOTIFY_WEBHOOK to a Slack incoming-webhook URL, or a Discord webhook URL ending in /slack, and restart. Breaches, questions for on-call and stops are then posted as they happen.'),
+        integration('Events out: signed webhook',
+          i.events_webhook ? status('good', 'check', 'Connected') : status('neutral', 'minus', 'Not connected'),
+          (i.events_webhook ? 'Incidents filed, on-call pages, escalations, Stop and re-checks of dead keys are posted as signed JSON as they happen, for a SIEM or a pager.'
+            : 'Set HALFLIFE_EVENTS_WEBHOOK and HALFLIFE_EVENTS_SECRET and restart. Incidents filed, on-call pages, escalations, Stop and re-checks of dead keys are then posted as signed JSON as they happen, for a SIEM or a pager.')
+            + ' Your receiver checks each one before trusting it:',
+          command(VERIFY),
+          i.events_webhook && !i.public && testEventButton()),
         integration('GitHub Actions logs',
           i.github_actions ? status('good', 'check', `Watching ${i.github_actions}`) : status('neutral', 'minus', 'Not connected'),
           i.github_actions ? 'Finished workflow runs are read for leaked keys; a log that leaked one is deleted after the rotation.'

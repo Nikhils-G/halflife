@@ -119,4 +119,6 @@ export const api = {
   rotate: (credential) => request('/v1/credentials/' + encodeURIComponent(credential) + '/rotate', { method: 'POST' }),
   /** @param {string} source */
   testFinding: (source) => request('/v1/findings', { method: 'POST', body: { source, kind: 'tickets', text: 'Test finding sent from the Halflife dashboard. It contains no secret.' } }),
+  /** One signed test event to the event webhook. @returns {Promise<{delivered: boolean, status?: number|null, detail: string}>} */
+  testEvent: () => request('/v1/integrations/events/test', { method: 'POST', timeout: 12000 }),
 };
