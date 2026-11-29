@@ -29,7 +29,7 @@ Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-2
 | Watch how the agent thinks: every decision with what it was told, what it decided and what the rules let through, replayable | the live site's **Agent** page, or **Inside the agent** on any incident | seconds |
 | Check the audit log yourself, then tamper with it | **Audit log** on any incident: your browser recomputes every hash; change one character and watch the chain break there | seconds |
 | Watch four incidents handled unattended, on the live monitor | `uv run halflife demo`, then open http://127.0.0.1:8808 | ~5 min, no key, ₹0 |
-| Check every claim on this page that needs no model key, in one table | `uv run halflife judge` | ~8 min, no key, ₹0 |
+| Check every claim on this page that needs no model key, in one table | `uv run halflife judge` | ~12 min, no key, ₹0 |
 | See the real model do it | put a key in `.env`, then `uv run halflife demo --mode live` | ~5 min, about ₹2.5 |
 | Read what the agent decided, and why, call by call | `uv run halflife replay traces/demo-full-story.jsonl` | seconds |
 | Get an incident as a report for security or compliance (proof, policy decisions, scorecard, chain hash) | `uv run halflife export INC-001` after a run, or *Download report* on the incident page | seconds |
@@ -227,7 +227,7 @@ Every number here comes from a results file in the repo, written by the command 
 | Python tests (engine, policy, API, payments provider, fixes, orders, decoys, webhooks, re-check, doctor, MCP) | **104/104**, in CI on every push | [tests/](tests/) |
 | The live demo under abuse: 30 rapid Leak presses, a 4th rotation in one hour, a visitor's Stop, the daily budget | 1 of 30 accepted; the 4th rotation blocked by `rate.max_rotations_per_hour`; visitor Stop refused (401), the demo back by itself 63 s after an operator Stop; over-budget leaks refused | [tests/live-demo/RESULTS.md](tests/live-demo/RESULTS.md) |
 | The dashboard: strict type check, lint, 52 unit tests (its reducer runs over the committed traces, and the browser's hash check matches every committed record; colour contrast is computed from the tokens) and 47 browser tests (every page at 1280 and 320 px, keyboard only, failures, the answer form, Stop, Rotate now, the agent view and replay, the audit log and tamper test, decoys, ⌘K, alerts, webhooks) | all pass, in CI on every push | [tests/web](tests/web), [tests/e2e](tests/e2e) |
-| All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 50/50, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
+| All of the no-key checks at once (`halflife judge`) | **5/5**: 104 Python tests, sandbox 75/75, hostile 0 escapes, STOP sweep 34/34, replay 10/10, in about 12 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
 
 ## Safety, in one paragraph
 
