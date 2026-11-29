@@ -525,7 +525,9 @@ def main() -> None:
         return
     if a.cmd == "stop":
         import httpx
-        print(httpx.post(f"http://127.0.0.1:{MONITOR_PORT}/stop", timeout=5).json())
+        token = os.environ.get("HALFLIFE_API_TOKEN")
+        headers = {"X-Halflife-Client": "cli", **({"Authorization": f"Bearer {token}"} if token else {})}
+        print(httpx.post(f"http://127.0.0.1:{MONITOR_PORT}/v1/stop", headers=headers, timeout=5).json())
         return
     if a.cmd == "up":
         sandbox.reset()

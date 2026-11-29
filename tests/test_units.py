@@ -406,9 +406,11 @@ def test_public_demo_gives_visitors_a_leak_button_and_no_stop():
 
     pressed = []
     public = TestClient(create_app({"rt": None}, leak=lambda: pressed.append(1) or {"injected": "leak-chat"}))
-    assert public.post("/stop").status_code == 403  # visitors can't stop the operator's demo
+    ours = {"X-Halflife-Client": "dashboard"}
+    assert public.post("/v1/stop", headers=ours).status_code == 401  # visitors can't stop the operator's demo
     assert public.post("/leak").json() == {"injected": "leak-chat"} and pressed == [1]
-    assert "PUBLIC=true;" in public.get("/").text
+    assert public.get("/v1/session").json() | {"demo_busy": False} == {
+        "public": True, "can_leak": True, "can_stop": False, "can_answer": False, "needs_token": False, "demo_busy": False}
     assert TestClient(create_app({"rt": None})).post("/leak").status_code == 404  # no leak button outside the demo
 
 
@@ -628,12 +630,13 @@ def test_the_stop_button_really_pulls_the_kill_switch(tmp_path):
 
     kill, events = KillSwitch(), []
     rt = NS(kill=kill, log=NS(emit=lambda kind, **data: events.append(kind)))
-    r = TestClient(create_app({"rt": rt})).post("/stop")
-    assert r.status_code == 200 and r.json()["stopped"] is True
-    assert kill.killed and events == ["kill.engaged"]
     # with no token configured, operator actions need a header another web page cannot send
     assert TestClient(create_app({"rt": rt})).post("/v1/stop").status_code == 401
+    assert not kill.killed
     ours = {"X-Halflife-Client": "dashboard"}
+    r = TestClient(create_app({"rt": rt})).post("/v1/stop", headers=ours)
+    assert r.status_code == 200 and r.json()["stopped"] is True
+    assert kill.killed and events == ["kill.engaged"]
     assert TestClient(create_app({"rt": rt})).post("/v1/stop", headers=ours).json() == {"stopped": True, "already": True}
 
 
@@ -773,12 +776,13 @@ def test_the_dashboard_is_served_with_a_policy_that_allows_only_its_own_files(tm
     import re
 
     c = _api(tmp_path, monkeypatch)
-    page = c.get("/app/")
+    page = c.get("/")
     assert page.status_code == 200 and 'src="js/main.js"' in page.text
-    for r in (page, c.get("/app/js/main.js"), c.get("/app/css/tokens.css")):
+    for r in (page, c.get("/js/main.js"), c.get("/css/tokens.css")):
         assert r.status_code == 200
         assert "default-src 'self'" in r.headers["content-security-policy"]
         assert "unsafe" not in r.headers["content-security-policy"]
     # the policy forbids inline script and style, so the page must carry none, and load nothing from another host
     assert not re.search(r"<script(?![^>]*\bsrc=)|\sstyle=|\son\w+=|https?://(?!feathericons\.com)", page.text)
-    assert c.get("/app/../monitor.py").status_code == 404
+    assert c.get("/../monitor.py").status_code == 404 and c.get("/monitor.py").status_code == 404
+    assert c.get("/v1/session").headers["content-type"] == "application/json"  # the API still answers under the mount

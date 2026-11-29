@@ -14,13 +14,13 @@ slow, scary and usually done at 3 a.m. Halflife does it unattended.
 Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-251-229.sslip.io** · Demo video: _link added on submission_ · MIT licence ·
 [![tests](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml/badge.svg)](https://github.com/Nikhils-G/halflife/actions/workflows/tests.yml)
 
-![Live activity mid-rotation: the exposure window of the leaked key drawn to scale, the steps done so far, every action in plain English with the agent's reason, and who holds which key: cron (not in the inventory) still on the old one, an intruder calling itself "worker" in red](docs/monitor-rotation.png)
+![Overview in the middle of a rotation: the leak found, the exposure window of the leaked key drawn to scale and still open, and who holds which key right now: two services already on the new key, cron (missing from the inventory) and an intruder calling itself "worker" still on the old one](docs/app-overview-live.png)
 
 ## For judges: the first five minutes
 
 | You want to | Run | Time, cost |
 | --- | --- | --- |
-| See it running right now, nothing to install | open **https://halflife.188-245-251-229.sslip.io** and press **LEAK A KEY** | ~1 min per incident |
+| See it running right now, nothing to install | open **https://halflife.188-245-251-229.sslip.io** and press **Leak a key** | ~1 min per incident |
 | Watch four incidents handled unattended, on the live monitor | `uv run halflife demo`, then open http://127.0.0.1:8808 | ~5 min, no key, ₹0 |
 | Check every claim on this page that needs no model key, in one table | `uv run halflife judge` | ~8 min, no key, ₹0 |
 | See the real model do it | put a key in `.env`, then `uv run halflife demo --mode live` | ~5 min, about ₹2.5 |
@@ -55,7 +55,7 @@ CI job prints DATABASE_URL (with the password) into a public build log; seconds 
  → INC-001, severity BREACH, timeline computed from the audit log · on-call paged · owner notified · log scrubbed
 ```
 
-![The incident page: 22 s from alert to old key dead, the exposure window with every step marked, the remediation proof checked off from the audit log, and what the outsider did with the key](docs/app-incident.png)
+![The incident page: seconds from alert to old key dead, the exposure window with every step marked, the remediation proof read from the audit log, what the outsider did with the key, and the audit chain check](docs/app-incident.png)
 
 It plugs in behind the scanner you already run: `halflife ingest gitleaks-report.json` (or trufflehog's
 JSON lines). Each finding is re-checked against the real key values before anything is touched, so a
@@ -78,14 +78,21 @@ is the same app. Everything in it is built on the [HTTP API](docs/API.md).
 
 | Page | What it is for |
 | --- | --- |
-| **Overview** | The state right now, the median time from alert to old key dead, the latest rotation's exposure window, who holds which key, and anything waiting for a human, with an answer box |
-| **Live activity** | Every action as it happens, in plain English, with the agent's stated reason, the policy verdict and the raw details one click away |
-| **Incidents** | Every incident; each has its own page with the exposure window, the remediation proof, who used the key and the timeline |
-| **Credentials** | Each managed credential's versions (revoked, current, still valid) and which service is on which |
-| **Integrations** | What is connected (findings API, scanners, chat alerts, GitHub Actions), with copy-paste commands and a test button |
+| **Overview** | For whoever is on call: is something wrong, does it need me. The state in one line, the exposure window of the leaked key, the questions waiting for a human with an answer box, recent incidents, who holds which key |
+| **Activity** | Every action as it happens, grouped under the alert that started it, in plain English with the agent's stated reason; the audit record of any line opens beside it |
+| **Incidents** | Every incident, filtered by severity; each has its own page with the exposure window, the remediation proof, who used the key, the timeline and the audit chain check |
+| **Keys** | Each managed credential's key versions (current, old but still valid, revoked) and which service is on which |
+| **Safety** | The four controls with their live state (monitoring, kill switch, human approval, audit chain) and every rule enforced in code with how often it refused |
+| **Connect** | How leaks get in and alerts get out (findings API, chat, GitHub Actions), with copy-paste commands and a test button |
 | **API reference** | `/docs`: every endpoint with examples, auth, errors and a request console |
 
-![Overview: the state, the median time to revoke, the latest rotation's exposure window, who holds which key, and the questions waiting for a human](docs/app-overview.png)
+It is plain typed JavaScript modules with no build step and no third-party request: every list has a loading, empty,
+error and stale state, an answer you type survives a reload, Stop asks first, and it works from the keyboard and on a
+phone. [docs/FRONTEND.md](docs/FRONTEND.md) has the rules it is held to and the checklist per screen.
+
+![Activity: every action under the alert that started it, in plain English with the agent's reason; a refusal by policy is a line like any other](docs/app-activity.png)
+
+![Safety: live monitoring, the kill switch, human approval and the audit chain with their current state, then every rule enforced in code and how often it refused](docs/app-safety.png)
 
 ![The API reference at /docs: quick start, authentication, signing a finding like a webhook, and every endpoint with examples](docs/api-reference.png)
 
@@ -186,7 +193,8 @@ Every number here comes from a results file in the repo, written by the command 
 | STOP after every event of a rotation, then a restart | **34/34** stop points: services up, nothing ran after STOP, the job finished | [tests/sweep/RESULTS.md](tests/sweep/RESULTS.md) |
 | `kill -9` of the watcher mid-rotation, live | resumed and finished: **8/8** checks | [tests/restart/RESULTS.md](tests/restart/RESULTS.md) |
 | Engine on the real sandbox without a model | **41/41** checks, in CI on every push | [tests/live_scripted.py](tests/live_scripted.py) |
-| Unit tests | **47/47**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| Unit tests | **53/53**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| The dashboard: strict type check, lint, 26 unit tests (its reducer runs over the committed traces; colour contrast is computed from the tokens) and 12 browser tests (every page at 1280 and 320 px, keyboard only, failures, the answer form, Stop) | all pass, in CI on every push | [tests/web](tests/web), [tests/e2e](tests/e2e) |
 | All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 41/41, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
 
 ## Safety, in one paragraph
@@ -209,7 +217,8 @@ we considered instead: [docs/DESIGN.md](docs/DESIGN.md).
 - Services reload credentials through an HTTP endpoint in the sandbox. A real fleet would use its deploy
   tool; the rotation logic is the same. The broken-worker failure and the intruder are injected.
 - Attribution assumes each service connects from its own address; NAT or a connection pooler breaks that.
-- STOP on the monitor has no authentication; anything that reaches `127.0.0.1:8808` can press it.
+- With no operator token set, anyone who can reach `127.0.0.1:8808` on the machine can press Stop or answer on-call
+  (another web page cannot: those calls need a header a cross-site page can't send). Set `HALFLIFE_API_TOKEN` to require it.
 - `watch` needs a model key (it reacts to whatever you inject); the no-key path is `halflife demo` in
   replay mode, and `halflife judge`.
 - New key versions are kept in a folder; a production install would back that store with Vault or AWS Secrets

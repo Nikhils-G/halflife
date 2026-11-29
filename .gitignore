@@ -16,3 +16,5 @@ code-map.md
 
 # web dev tooling
 node_modules/
+test-results/
+playwright-report/

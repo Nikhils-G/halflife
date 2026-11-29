@@ -64,5 +64,7 @@ export function keymap(services, strangers) {
     h('th', { scope: 'row', style: 'font-weight:500' }, status('critical', 'userx', o.client),
       h('span', { class: 'note', text: (o.claims_to_be ? `calls itself "${o.claims_to_be}" · ` : '') + (o.cut ? 'cut off' : 'intruder') })),
     ...credentials.map((c) => h('td', null, c === o.credential && h('span', { class: 'kv revoked', style: o.cut ? '' : 'text-decoration:none;color:var(--text)' }, icon(o.cut ? 'x' : 'alert'), String(o.key).split('@')[1] || o.key)))));
-  return h('table', { class: 'grid' }, h('thead', null, head), h('tbody', null, ...body, ...intruders));
+  // a wide table scrolls inside its own region, reachable by keyboard, never the whole page
+  return h('div', { class: 'tablewrap', tabIndex: 0, role: 'region', 'aria-label': 'Who holds which key' },
+    h('table', { class: 'grid' }, h('thead', null, head), h('tbody', null, ...body, ...intruders)));
 }

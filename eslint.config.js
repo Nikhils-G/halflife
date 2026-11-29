@@ -19,5 +19,5 @@ export default [
         { selector: "CallExpression[callee.name='eval']", message: 'No eval.' }],
     },
   },
-  { files: ['tests/web/**/*.js', 'eslint.config.js'], languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: globals.node } },
+  { files: ['tests/**/*.js', 'eslint.config.js', 'playwright.config.js'], languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: globals.node } },
 ];

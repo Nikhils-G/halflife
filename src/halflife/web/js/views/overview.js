@@ -49,7 +49,7 @@ export function overview(ctx) {
     ctx.store.subscribe(paint),
     bind(figureLine, figures, {
       what: 'the figures',
-      loading: () => h('div', { class: 'figures', 'aria-hidden': 'true' }, h('span', { class: 'skel', style: 'width:320px' })),
+      loading: () => h('div', { class: 'figures', 'aria-hidden': 'true' }, h('span', { class: 'skel', style: 'width:320px;max-width:100%' })),
       render: (o) => h('div', { class: 'figures' },
         h('span', null, h('b', { text: secs(o.time_to_revoke_s.median) }), 'median from alert to revoked'),
         h('span', null, h('b', { text: String(o.incidents.total) }), o.incidents.total === 1 ? 'incident' : 'incidents'),

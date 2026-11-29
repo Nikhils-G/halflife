@@ -13,8 +13,8 @@ jobs:
       - run: uv run pytest -q tests/test_units.py
 
   web:
-    # The dashboard (src/halflife/web): strict type check, lint, and unit tests that run the UI's reducer over
-    # the committed traces. Node is a dev tool only; running Halflife needs none of it.
+    # The dashboard (src/halflife/web): strict type check, lint, unit tests that run the UI's reducer over the
+    # committed traces, and browser tests. Node is a dev tool only; running Halflife needs none of it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,8 +22,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: astral-sh/setup-uv@v10.3.3
       - run: npm ci
       - run: npm run check
+      # the dashboard in a real browser, served by the real app; the API is answered from recorded fixtures
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
 
   sandbox:
     # The whole engine against real Postgres and Valkey in Docker: rotation, guardrails, rollback,

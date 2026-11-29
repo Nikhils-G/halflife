@@ -5,12 +5,14 @@
   "description": "Dev tooling for the dashboard in src/halflife/web. Nothing here is needed to run Halflife.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint src/halflife/web/js tests/web",
+    "lint": "eslint src/halflife/web/js tests/web tests/e2e",
     "test": "node --test \"tests/web/*.test.js\"",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^24.19.4",
     "eslint": "^10.16.0",
     "globals": "^17.14.0",

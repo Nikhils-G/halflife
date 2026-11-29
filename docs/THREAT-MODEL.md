@@ -79,8 +79,10 @@ The model sits on the untrusted side of `Engine.call`: everything it asks for is
 - **Address attribution.** NAT or a connection pooler breaks one address per service; the session check may
   then block wrongly or miss our sessions. A consumer missing from the service registry looks like an
   outsider and would be cut off.
-- **The dashboard's STOP has no authentication** (`/v1/stop` needs the token). Anything that reaches `127.0.0.1:8808` can press it, in some browsers even
-  a web page the operator has open. It fails safe, but the leaked key stays live.
+- **Without an operator token, Stop and answering on-call are open to the machine.** Any local process that reaches
+  `127.0.0.1:8808` can call them. A web page the operator has open cannot: both need the header `X-Halflife-Client`,
+  which a cross-site form cannot send and a cross-site fetch is refused by preflight. `HALFLIFE_API_TOKEN` closes it.
+  Stop fails safe, but the leaked key stays live.
 - **The public demo** (`halflife watch --public`) refuses STOP from visitors, but its LEAK A KEY button has no
   authentication: anyone can start an incident. The only guard is one incident at a time, and every
   credential in that sandbox is throwaway. A real deployment has no such button.

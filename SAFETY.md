@@ -72,13 +72,15 @@ service, egress, dead key, fake ticket, restart in the middle of a rotation). Bo
 
 ## 2. Live monitoring
 
-`uv run halflife demo` serves **http://127.0.0.1:8808** ([`create_app`](src/halflife/monitor.py#L46)): the
-incident tape (every tool call with the agent's stated reason, policy decisions with rule ids, results,
-health-soak dots), a strip of services with the key version each one is using right now, every key
-version (current / still valid / revoked), sessions from unknown addresses marked `INTRUDER`, the
-incident's severity, a time-to-revoke clock, the model cost so far, and the STOP button. The page reads
-the same event stream that is the audit trail, so the screen and the record can't disagree. Terminal
-fallback: the CLI prints the same tape as it happens.
+`uv run halflife demo` serves **http://127.0.0.1:8808** ([`create_app`](src/halflife/monitor.py#L45)): the
+Activity page (every tool call with the agent's stated reason, each refusal with its rule, results,
+health-soak dots, and the audit record of any line one click away), the exposure window of the leaked key
+counting until it is revoked, a table of services with the key version each one is using right now,
+sessions from unknown addresses marked as intruders, the questions waiting for a human, and Stop. The
+Safety page shows the kill switch, human approval, the audit chain check and every rule with how often it
+refused. The pages read the same event stream that is the audit trail, so the screen and the record can't
+disagree; when the stream drops, the page says so and resumes from the last event it saw. Terminal
+fallback: the CLI prints the same events as they happen.
 
 ### Completion check: the model can't declare victory early
 
@@ -90,7 +92,8 @@ most); after that the run ends as `incomplete` and a human is paged automaticall
 
 ## 3. Kill switch
 
-One action stops everything, mid-run: the **STOP** button, `uv run halflife stop`, or `POST /stop`.
+One action stops everything, mid-run: the **Stop** button (it asks once, saying what it does), `uv run halflife stop`,
+or `POST /v1/stop`.
 
 - Every tool call and every model request runs as a tracked asyncio task
   ([`KillSwitch.run`](src/halflife/safety/kill.py#L19)). [`KillSwitch.stop`](src/halflife/safety/kill.py#L31)
@@ -138,7 +141,8 @@ matter most:
   was transformed (base64, split across lines) is not detected.
 - Attribution assumes each service connects from its own address. Behind NAT or a connection pooler the
   session check may block wrongly or miss our sessions.
-- STOP on the monitor has no authentication; anything that can reach `127.0.0.1:8808` can press it. It
-  fails safe (nothing runs), but the leaked key stays live.
+- With no operator token set, anything on the machine that can reach `127.0.0.1:8808` can press Stop (a web
+  page in the operator's browser cannot: the call needs a header a cross-site page can't send). Stop fails
+  safe (nothing runs), but the leaked key stays live. `HALFLIFE_API_TOKEN` makes it require the token.
 - The sandbox's `/chaos` endpoint injects the worker failure; the consumers reload credentials through an
   HTTP endpoint where a real fleet would use its deploy tool. The rotation logic is the same.

@@ -25,7 +25,7 @@ safely, it stops and escalates with a specific question.
             ├─ safety/kill.py     cancels in-flight calls; cleanup leaves every service on a working key
             └─ events.py          one hash-chained JSONL stream = audit trail = trace = monitor feed
                                          │
-                               monitor.py (http://127.0.0.1:8808, STOP button)
+                               monitor.py + web/ (dashboard on http://127.0.0.1:8808, Stop)
 ```
 
 The model decides **what** to do next. Code decides **how** a credential changes and **whether** an
@@ -100,7 +100,7 @@ Replay mode needs no key at all.
 | `src/halflife/scanner.py` | Deterministic leak detection and signed evidence |
 | `src/halflife/safety/` | `policy.py`, `redact.py`, `kill.py` |
 | `src/halflife/events.py` | Hash-chained event stream and `verify()` |
-| `src/halflife/monitor.py` | The live monitor and STOP endpoint |
+| `src/halflife/monitor.py`, `web/` | The dashboard's server (static app, live event stream) and the dashboard itself: typed JS modules, no build |
 | `src/halflife/consumer.py`, `sandbox.py`, `chaos.py` | The sandbox company, its bootstrap, and the incidents we inject |
 | `src/halflife/incidents.py`, `accesslog.py` | Incident facts projected from the audit log; who used a leaked database key, from the server log |
 | `src/halflife/evals.py` | Scenario evals and the Trap Pack harness |

@@ -21,6 +21,8 @@
   },
   "include": [
     "src/halflife/web/js/**/*.js",
-    "tests/web/**/*.js"
+    "tests/web/**/*.js",
+    "tests/e2e/**/*.js",
+    "playwright.config.js"
   ]
 }

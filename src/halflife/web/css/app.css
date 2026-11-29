@@ -109,11 +109,13 @@ a.row:hover, .row.click:hover { background: var(--bg-subtle); }
 .kv { display: inline-flex; align-items: center; gap: 5px; font: 500 var(--fs-sm) var(--mono); white-space: nowrap; }
 .kv .ic { width: 13px; height: 13px; color: var(--c, var(--neutral)); }
 .kv.current { --c: var(--good); } .kv.old { --c: var(--warning); } .kv.revoked { --c: var(--critical); color: var(--text-3); text-decoration: line-through; }
+.tablewrap { overflow-x: auto; }
 table.grid { width: 100%; border-collapse: collapse; }
 table.grid th { text-align: left; font-weight: 500; font-size: var(--fs-sm); color: var(--text-3); height: 32px; padding: 0 var(--s2); border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.grid td { height: var(--row); padding: 0 var(--s2); border-bottom: 1px solid var(--line); }
 table.grid .note { color: var(--text-3); font-size: var(--fs-sm); margin-left: var(--s2); }
-table.grid tr.intruder td { background: var(--critical-wash); }
+table.grid tr.intruder > * { background: var(--critical-wash); }
+table.grid th > * { vertical-align: middle; }
 
 /* a question that needs a human: the one bordered surface on the page */
 .ask { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); margin-top: var(--s3); }

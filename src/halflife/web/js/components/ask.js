@@ -10,6 +10,8 @@ import { when } from '../format.js';
 const DRAFT = 'halflife-draft-';
 /** @type {Set<string>} */
 const open = new Set();
+/** forms the person closed by hand: a kept draft reopens its form after a reload, but not against their wish @type {Set<string>} */
+const closed = new Set();
 
 export const drafts = {
   /** @param {string} credential */
@@ -31,6 +33,7 @@ export function ask(q, session, onAnswered) {
   const head = h('div', { class: 'q' }, icon('phone'),
     h('div', null, h('span', { class: 'mono', style: 'font-weight:600', text: credential }), ' ', when(q.asked_at), text));
   const box = h('div', { class: 'ask' }, head);
+  if (drafts.get(credential) && !closed.has(credential)) open.add(credential); // text typed earlier is shown, not hidden behind a button
 
   if (!session.can_answer) {
     head.append(h('span', { class: 'hint', text: 'The operator answers' }));
@@ -61,6 +64,7 @@ export function ask(q, session, onAnswered) {
   /** @param {boolean} show */
   function toggle(show) {
     show ? open.add(credential) : open.delete(credential);
+    show ? closed.delete(credential) : closed.add(credential);
     form.hidden = !show;
     box.classList.toggle('open', show);
     answer.setAttribute('aria-expanded', String(show));
