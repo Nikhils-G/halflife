@@ -307,6 +307,24 @@ async def main():
     check("a key a person pasted in a ticket gets no code fix", r.get("proposed") is False, r)
     r = await eng9.call("propose_fix", {"source_id": "no-such-source", "reason": "x"})
     check("no fix without a proven leak (policy)", r.get("blocked") == "fix.needs_evidence", r)
+
+    print("11. Rotate now: an order gets its own signed evidence, and the key is rotated with no incident")
+    from halflife import orders
+    sid12 = orders.write("orders-cache", "operator")
+    ev12 = eng9.scanner.mint("orders-cache", sid12)
+    src12 = await eng9.call("read_source", {"source_id": sid12, "reason": "inspect the order"})
+    check("the order reads as an order, not a leak", [f["kind"] for f in src12["scanner_findings"]] == ["rotation_order"], src12)
+    await eng9.call("prepare_rotation", {"credential": "orders-cache", "evidence_id": ev12.id, "reason": "ordered"})
+    for svc in ("storefront", "worker"):
+        await eng9.call("roll_consumer", {"credential": "orders-cache", "consumer": svc, "reason": "move"})
+    r = await eng9.call("revoke", {"credential": "orders-cache", "reason": "every service moved"})
+    check("ordered rotation: old key revoked and proven dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
+    check("ordered rotation: nothing left open, nothing to scrub", eng9.open_items(sid12) == [], eng9.open_items(sid12))
+    orders.close(sid12)
+    r = await eng9.call("prepare_rotation", {"credential": "orders-cache", "evidence_id": eng9.scanner.mint("orders-cache", sid12).id,
+                                             "reason": "the same order raised again"})
+    check("the same order raised again cites the revoked key and is refused: never two rotations",
+          r.get("blocked") == "evidence.stale_version", r)
     await eng9.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))
