@@ -659,7 +659,8 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
                                   "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace",
-                                  "/v1/incidents/{incident_id}/report.md", "/v1/agent"}  # the dashboard's own
+                                  "/v1/incidents/{incident_id}/report.md", "/v1/agent", "/v1/examples",
+                                  "/v1/examples/{name}", "/v1/audit/records"}  # the dashboard's own
     # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]
@@ -1002,3 +1003,24 @@ def test_api_agent_shows_its_instructions_tools_and_rules(tmp_path, monkeypatch)
     assert (kinds["live_sessions"], kinds["file_incident"], kinds["revoke"]) == ("read", "act", "write")
     assert "reason" not in next(t for t in info["tools"] if t["name"] == "revoke")["parameters"]
     assert any(r["rule"] == "blast_radius.one_at_a_time" for r in info["rules"])
+
+
+def test_api_examples_list_the_committed_runs_and_serve_them_exactly(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    c = _api(tmp_path, monkeypatch)
+    listed = {x["name"]: x for x in c.get("/v1/examples").json()}
+    story = listed["demo-full-story"]
+    assert (story["records"], story["runs"], story["human_touches"], story["stopped"]) == (248, 4, 0, False)
+    assert story["first_trigger"].startswith("Scanner alert") and listed["kill-switch"]["stopped"] is True
+    on_disk = (Path(__file__).parents[1] / "traces" / "demo-full-story.jsonl").read_text()
+    assert c.get("/v1/examples/demo-full-story").text == on_disk  # byte for byte: a browser re-checks the hashes
+    assert c.get("/v1/examples/README").status_code == 404
+    assert c.get("/v1/examples/..%2Fpyproject").status_code == 404
+
+
+def test_api_audit_records_are_the_live_log_as_written(tmp_path, monkeypatch):
+    c = _watcher(tmp_path, monkeypatch)
+    text = c.get("/v1/audit/records").text
+    assert text == (tmp_path / "w.jsonl").read_text()
+    assert len(c.get("/v1/audit/records?tail=2").text.splitlines()) == 2

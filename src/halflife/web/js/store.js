@@ -14,6 +14,7 @@ export const STEPS = /** @type {const} */ ([
   ['revoked', 'Old key revoked'], ['dead', 'Proven dead'], ['reported', 'Reported'],
 ]);
 const MAX_GROUPS = 40; // the feed is windowed: older incidents are one click away on the Incidents page
+const MAX_RAW = 3000; // raw records kept for the views that show every record (Agent, Audit log)
 
 /** @returns {Headline} */
 const CLEAR = () => ({ tone: 'good', icon: 'shield', title: 'All clear', sub: 'Watching CI logs, tickets, chat and scanner reports for leaked keys.' });
@@ -30,6 +31,7 @@ export function initial() {
     actions: 0,
     killed: false,
     /** id of the newest event, for resuming the stream */ lastId: '',
+    /** the newest audit records as they arrived, oldest first @type {AuditEvent[]} */ raw: [],
   };
 }
 /** @typedef {ReturnType<typeof initial>} Model */
@@ -64,6 +66,8 @@ export function reduce(m, e) {
   if (m.seen.has(id)) return false; // a reconnect may replay: every event counts once
   m.seen.add(id);
   m.lastId = id;
+  m.raw.push(e);
+  if (m.raw.length > MAX_RAW) m.raw.splice(0, m.raw.length - MAX_RAW);
   const d = e.data || {};
   const g = current(m);
 
@@ -267,7 +271,8 @@ export function createStore() {
     model,
     /** @param {AuditEvent} e */
     dispatch(e) {
-      if (reduce(model, e) && !queued) { queued = true; requestAnimationFrame(flush); } // many events, one repaint
+      const changed = reduce(model, e) || model.lastId === `${e.run}:${e.seq}`; // a new record changes the raw buffer
+      if (changed && !queued) { queued = true; requestAnimationFrame(flush); } // many events, one repaint
     },
     /** @param {() => void} fn */
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },

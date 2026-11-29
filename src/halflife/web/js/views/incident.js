@@ -1,16 +1,24 @@
 // One incident, for the security lead: what leaked, how long it stayed usable, the proof it is dead,
 // who used it, and the audit records behind every line.
 
-import { h, icon, status } from '../dom.js';
+import { h, icon, replace, status } from '../dom.js';
 import { api } from '../api.js';
 import { resource } from '../resource.js';
+import { parse } from '../trace.js';
+import { runView } from '../components/agentview.js';
+import { auditView } from '../components/auditlog.js';
 import { bind, skeleton } from '../components/state.js';
 import { outcome, severity } from '../components/rows.js';
 import { exposureWindow } from '../components/window.js';
 import { clock, list, money, plural, when } from '../format.js';
 
-/** @param {import('../main.js').Context} ctx @param {string} id */
-export function incident(ctx, id) {
+/** @type {[string, string][]} */
+const TABS = [['summary', 'Summary'], ['agent', 'Inside the agent'], ['audit', 'Audit log']];
+
+/** @param {import('../main.js').Context} ctx @param {string} param `INC-001`, or `INC-001/agent`, `INC-001/audit` */
+export function incident(ctx, param) {
+  const [rawId, wanted = ''] = param.split('/');
+  const id = decodeURIComponent(rawId);
   const data = resource((s) => api.incident(id, s));
   const audit = resource((s) => api.audit(s));
   const box = h('div');
@@ -37,10 +45,7 @@ export function incident(ctx, id) {
         h('span', { class: state === 'yes' ? 'muted' : '', text: value }), h('span', { class: 'sr-only', text: state === 'yes' ? ' (done)' : state === 'fail' ? ' (failed)' : ' (not done)' }));
 
       return h('div', { class: 'stack' },
-        h('div', { class: 'title' },
-          h('h2', { text: d.title || d.id }),
-          h('div', { class: 'meta' }, severity(d.severity), outcome(d), d.source && h('span', null, 'from ', h('span', { class: 'mono', text: d.source })), when(d.filed_at ?? d.detected_at)),
-          d.summary && h('p', { class: 'lede', text: d.summary })),
+        d.summary && h('p', { class: 'lede', text: d.summary }),
 
         h('div', { class: 'figure' },
           h('div', null,
@@ -120,10 +125,79 @@ export function incident(ctx, id) {
       h('header', null, h('h2', { id: 'h-audit', text: 'Audit trail' }), h('span', { class: 'aside', text: 'the records this page was built from' })), line);
   }
 
+  // the incident's title stays above the tabs, so every view of it says which incident it is
+  const head = h('div');
+  const unsubHead = data.subscribe((s) => {
+    if (s.status === 'loading') return replace(head, skeleton(2, [40, 24]));
+    const d = s.data;
+    if (!d) return replace(head); // the summary below says what went wrong, once
+    replace(head, h('div', { class: 'title' },
+      h('h2', { text: d.title || d.id }),
+      h('div', { class: 'meta' }, severity(d.severity), outcome(d), d.source && h('span', null, 'from ', h('span', { class: 'mono', text: d.source })), when(d.filed_at ?? d.detected_at))));
+  });
+
+  // Inside the agent and the Audit log read the same records: the run that handled this incident
+  /** @type {ReturnType<typeof resource<string>>|null} */
+  let trace = null;
+  /** @type {{destroy: () => void}[]} */
+  const views = [];
+  /** @type {Record<string, HTMLElement>} */
+  const panels = {};
+  const built = new Set(['summary']);
+  const tabs = TABS.map(([k, label]) => h('button', { type: 'button', role: 'tab', id: `tab-${k}`, 'aria-controls': `panel-${k}`, class: 'tab' }, label));
+  for (const [k] of TABS) panels[k] = h('div', { role: 'tabpanel', id: `panel-${k}`, 'aria-labelledby': `tab-${k}`, tabIndex: 0, class: 'tabpanel' });
+  panels.summary.append(box);
+
+  /** @param {string} k */
+  function build(k) {
+    if (built.has(k)) return;
+    built.add(k);
+    if (k === 'agent') {
+      trace ??= resource((s) => api.incidentTrace(id, s));
+      const holder = h('div');
+      /** @type {ReturnType<typeof runView>|null} */
+      let run = null;
+      views.push({ destroy: bind(holder, trace, {
+        what: "this incident's records",
+        loading: () => h('div', { class: 'stack' }, skeleton(2, [60, 30]), skeleton(6, [8, 70])),
+        render: (text) => { run?.destroy(); const events = parse(text); run = runView({ events: () => events }); return run.node; },
+      }) }, { destroy: () => run?.destroy() });
+      panels.agent.append(holder);
+    } else if (k === 'audit') {
+      const view = auditView({ load: (s) => api.incidentTrace(id, s), download: { href: `/v1/incidents/${encodeURIComponent(id)}/trace`, name: `${id}.jsonl` } });
+      views.push(view);
+      panels.audit.append(view.node);
+    }
+  }
+
+  /** @param {string} k @param {boolean} [focus] */
+  function select(k, focus = false) {
+    build(k);
+    tabs.forEach((t, i) => {
+      const on = TABS[i][0] === k;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    });
+    for (const [key, p] of Object.entries(panels)) p.hidden = key !== k;
+    history.replaceState(null, '', `#/incidents/${encodeURIComponent(id)}${k === 'summary' ? '' : '/' + k}`); // the address names the tab; no new history entry
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(TABS[i][0]));
+    t.addEventListener('keydown', (e) => {
+      const next = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : null;
+      if (next === null) return;
+      e.preventDefault();
+      select(TABS[(next + TABS.length) % TABS.length][0], true);
+    });
+  });
+  select(TABS.some(([k]) => k === wanted) ? wanted : 'summary');
+
   return {
-    node: box,
+    node: h('div', { class: 'stack' }, head,
+      h('div', null, h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Views of this incident' }, ...tabs), ...Object.values(panels))),
     title: id,
     parent: { title: 'Incidents', href: '#/incidents' },
-    destroy() { unsub(); data.stop(); audit.stop(); figures.forEach((f) => f.destroy()); },
+    destroy() { unsub(); unsubHead(); data.stop(); audit.stop(); trace?.stop(); figures.forEach((f) => f.destroy()); views.forEach((v) => v.destroy()); },
   };
 }

@@ -2,9 +2,10 @@
 // Read straight from the audit stream, so the screen and the record cannot disagree.
 
 import { announce, h, icon, replace } from '../dom.js';
-import { clock, plural, readable, when } from '../format.js';
+import { clock, plural, when } from '../format.js';
 import { STEPS } from '../store.js';
 import { openDrawer } from '../components/drawer.js';
+import { fields } from '../components/fields.js';
 import { headlineNode } from '../components/rows.js';
 import { empty, skeleton } from '../components/state.js';
 
@@ -15,25 +16,6 @@ import { empty, skeleton } from '../components/state.js';
 function sync(parent, nodes) {
   nodes.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] ?? null); });
   while (parent.children.length > nodes.length) parent.lastElementChild?.remove();
-}
-
-/** proved_dead → Proved dead @param {string} k */
-const words = (k) => k.charAt(0).toUpperCase() + k.slice(1).replaceAll('_', ' ');
-/** One value as a person reads it. @param {unknown} v @returns {string} */
-const plain = (v) => (v === true ? 'yes' : v === false ? 'no' : v == null || v === '' ? '–'
-  : Array.isArray(v) ? (v.length ? v.map(plain).join(', ') : 'none')
-    : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${words(k).toLowerCase()}: ${plain(x)}`).join(' · ')
-      : readable(String(v)));
-/** A record's fields, one per line; a list of records gets one line per item. @param {unknown} data */
-function fields(data) {
-  if (data == null || typeof data !== 'object' || Array.isArray(data)) {
-    return Array.isArray(data) ? h('ul', { class: 'plainlist' }, ...data.map((x) => h('li', { text: plain(x) }))) : h('p', { text: plain(data) });
-  }
-  return h('dl', { class: 'kvlist' }, ...Object.entries(data).filter(([k]) => k !== 'reason').flatMap(([k, v]) => [
-    h('dt', { text: words(k) }),
-    Array.isArray(v) && v.some((x) => x && typeof x === 'object')
-      ? h('dd', null, h('ul', { class: 'plainlist' }, ...v.map((x) => h('li', { text: plain(x) }))))
-      : h('dd', { text: plain(v) })]));
 }
 
 /** @param {Row} r */

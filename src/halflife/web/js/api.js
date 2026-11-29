@@ -98,6 +98,17 @@ export const api = {
   integrations: (s) => get('/v1/integrations', s),
   /** @type {(q?: {before?: number, after?: number, limit?: number}, s?: S) => Promise<import('./types.js').AuditEvent[]>} */
   events: (q = {}, s) => get('/v1/events' + query(q), s),
+  /** The agent's instructions, tools, rules and modes. @type {(s?: S) => Promise<import('./types.js').AgentInfo>} */
+  agentInfo: (s) => get('/v1/agent', s),
+  /** @type {(s?: S) => Promise<import('./types.js').Example[]>} */
+  examples: (s) => get('/v1/examples', s),
+  // Raw audit records, exactly as written, so the browser can re-check the hash chain itself.
+  /** @type {(name: string, s?: S) => Promise<string>} */
+  exampleTrace: (name, s) => request('/v1/examples/' + encodeURIComponent(name), { signal: s, text: true }),
+  /** @type {(id: string, s?: S) => Promise<string>} */
+  incidentTrace: (id, s) => request('/v1/incidents/' + encodeURIComponent(id) + '/trace', { signal: s, text: true }),
+  /** @type {(s?: S) => Promise<string>} */
+  auditRecords: (s) => request('/v1/audit/records', { signal: s, text: true, timeout: 15000 }),
 
   /** @param {string} credential @param {string} note */
   answer: (credential, note) => request('/v1/escalations/' + encodeURIComponent(credential) + '/answer', { method: 'POST', body: { note } }),

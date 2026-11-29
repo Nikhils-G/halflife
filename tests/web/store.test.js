@@ -54,3 +54,15 @@ test('the kill switch trace ends stopped', () => {
   assert.equal(m.killed, true);
   assert.equal(m.headline.title, 'Stopped');
 });
+
+test('every new record is kept raw, once, and the buffer is bounded', () => {
+  const events = load('watch-escalate-queue-resume.jsonl');
+  const m = run(events);
+  assert.equal(m.raw.length, events.length);
+  for (const e of events) reduce(m, e); // a reconnect replays: nothing is kept twice
+  assert.equal(m.raw.length, events.length);
+  const many = initial();
+  for (let i = 1; i <= 3100; i++) reduce(many, { seq: i, ts: i, run: 'r', type: 'watch.tick', data: {} });
+  assert.equal(many.raw.length, 3000);
+  assert.equal(many.raw[0].seq, 101);
+});
