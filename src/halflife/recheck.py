@@ -42,7 +42,7 @@ async def run(engine, item: dict) -> dict | None:
     except Exception:  # the server is down: neither dead nor alive is claimed
         still_dead = None
     store.mark_revoked(credential, version, proof_at=time.time())
-    current, bad = store.current_version(credential), []
+    bad = []
     for service in sandbox.SERVICES:
         try:
             h = await engine._health(service)
@@ -50,7 +50,8 @@ async def run(engine, item: dict) -> dict | None:
             bad.append(f"{service} (unreachable)")
             continue
         v = (h.get("versions") or {}).get(credential)
-        if v is not None and (v != current or credential in (h.get("errors") or {})):
+        # nobody on a revoked key, nobody failing: a later rotation of the same key may have services mid-move
+        if v is not None and (store.read(credential, v).get("revoked") or credential in (h.get("errors") or {})):
             bad.append(service)
     minutes = round((time.time() - item["revoked_at"]) / 60)
     out = {"credential": credential, "key": item["key"], "still_dead": still_dead, "services_ok": not bad,

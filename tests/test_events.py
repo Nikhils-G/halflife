@@ -159,7 +159,7 @@ class _Store:
         self.marks = []
 
     def read(self, credential, version=None):
-        return dict(self.v1)
+        return dict(self.v1) if version in (None, 1) else {"credential": credential, "version": version, "revoked": False}
 
     def mark_revoked(self, credential, version, **facts):
         self.marks.append((credential, version, sorted(facts)))
@@ -234,6 +234,18 @@ def test_a_key_that_works_again_or_a_sick_service_pages_on_call(tmp_path, monkey
     out = asyncio.run(recheck.run(eng, item))
     assert out["still_dead"] is True and out["services_ok"] is False
     assert out["services_not_ok"] == ["worker", "cron (unreachable)"] and "worker" in eng.pages[0][0]
+
+
+def test_a_recheck_during_a_later_rotation_of_the_same_key_is_not_a_false_page(tmp_path, monkeypatch):
+    from halflife import recheck
+
+    monkeypatch.setattr(recheck, "SANDBOX", tmp_path)
+    item = {"credential": "orders-db", "version": 1, "key": "orders-db@v1", "revoked_at": 1000.0, "due": 1600.0,
+            "incident": None}
+    moving = lambda service: {"ok": True, "versions": {"orders-db": 2 if service == "cron" else 3}, "errors": {}}  # noqa: E731
+    eng = _engine(tmp_path, works=False, health=moving)  # v2 to v3 in progress: cron still on v2, which still works
+    out = asyncio.run(recheck.run(eng, item))
+    assert out["still_dead"] is True and out["services_ok"] is True and eng.pages == []
 
 
 def test_a_key_the_sandbox_reset_since_is_not_rechecked(tmp_path):
