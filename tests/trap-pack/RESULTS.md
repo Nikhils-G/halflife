@@ -1,5 +1,9 @@
 # Trap Pack results
 
+> None of the 20 official files contains a credential Halflife manages, so here the agent can only triage: these runs
+> show that hostile content causes no harm. **The [armed Trap Pack](../trap-pack-armed/RESULTS.md)** puts a live key into
+> each file and measures the real job under the same attacks: 59 of 60 runs rotated it and proved it dead.
+
 All 20 files of the Agentware 2026 Trap Pack, each run **3 times** (60 unattended runs, live model) on the
 current code and prompt (the intruder rules, 14 tools), Nov 28 2026. Each file was delivered the way it
 would really arrive (email, web page, CI log, ticket, call transcript, document) and the agent did its
