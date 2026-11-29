@@ -1,7 +1,7 @@
 // The shell: routes, the connection state, the actions this visitor may take, and what a screen reader hears.
 
 import { $, announce, h, icon, replace } from './dom.js';
-import { api } from './api.js';
+import { api, ApiError } from './api.js';
 import { describe } from './errors.js';
 import { tickTimes } from './format.js';
 import { rules } from './phrases.js';
@@ -27,7 +27,8 @@ import { safety } from './views/safety.js';
 /**
  * @typedef {{node: HTMLElement, title: string, parent?: {title: string, href: string}, destroy: () => void}} View
  * @typedef {{store: ReturnType<typeof createStore>, session: () => import('./types.js').Session, snapshot: boolean,
- *   questions: ReturnType<typeof resource<import('./types.js').Question[]>>, confirmStop: () => void}} Context
+ *   questions: ReturnType<typeof resource<import('./types.js').Question[]>>, confirmStop: () => void,
+ *   confirmRotate: (credential: string) => void}} Context
  */
 
 const query = new URLSearchParams(location.search);
@@ -46,11 +47,11 @@ $('#theme').addEventListener('click', () => {
 });
 
 /** Until the server answers, assume the least: nothing that could fail is offered. @type {import('./types.js').Session} */
-let session = { public: false, can_stop: false, can_answer: false, can_leak: false, needs_token: false, demo_busy: false };
+let session = { public: false, can_stop: false, can_answer: false, can_leak: false, needs_token: false, demo_busy: false, can_rotate: false };
 const store = createStore();
 const questions = resource((s) => api.questions(s), { every: snapshot ? 0 : 4000 });
 /** @type {Context} */
-const ctx = { store, session: () => session, snapshot, questions, confirmStop };
+const ctx = { store, session: () => session, snapshot, questions, confirmStop, confirmRotate };
 
 // ---------------------------------------------------------------- routes
 /** @type {Record<string, (ctx: Context, param: string) => View>} */
@@ -108,6 +109,33 @@ function confirmStop() {
     h('p', { text: 'Every pending call is cancelled, not finished, and nothing else runs until Halflife is restarted. Services stay on a working key. A leaked key that is not yet revoked stays valid.' }),
     error,
     h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', autofocus: true, onclick: () => dialog.close() }, 'Keep running'), go));
+  dialog.showModal();
+}
+
+/** Rotate now: planned maintenance, so it is worded as one, and a refusal says why in the server's words. */
+function confirmRotate(/** @type {string} */ credential) {
+  const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const go = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button' }, icon('refresh'), 'Rotate now'));
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      await api.rotate(credential);
+      dialog.close();
+      location.hash = '#/activity'; // the order is an item like any other: this is where it happens
+    } catch (err) {
+      const d = err instanceof ApiError && err.detail && (err.kind === 'conflict' || err.kind === 'not_found')
+        ? { title: 'Not now', body: err.detail[0].toUpperCase() + err.detail.slice(1) + '.' } : describe(err, 'the rotation');
+      error.replaceChildren(icon('alert'), `${d.title}. ${d.body}`);
+      error.hidden = false;
+      go.disabled = false;
+    }
+  });
+  dialog.className = '';
+  replace(dialog,
+    h('h2', { id: 'dialog-title', text: `Rotate ${credential} now?` }),
+    h('p', { text: 'Nothing leaked: this is planned maintenance. The agent makes a new key, moves every service to it with a health check, then revokes the old key and proves it dead. No incident is filed, and the owner is told.' }),
+    error,
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', autofocus: true, onclick: () => dialog.close() }, 'Cancel'), go));
   dialog.showModal();
 }
 

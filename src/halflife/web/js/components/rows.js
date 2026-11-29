@@ -14,6 +14,7 @@ export function sinceLine(s) {
   return h('p', { class: 'since' }, icon('clock'),
     h('span', null, 'Running unattended since ', h('b', { text: s.since ? stamp.format(s.since * 1000) : '–' })),
     fig(s.incidents, 'incident'), fig(s.keys_revoked_and_proven_dead, 'key revoked and proven dead', 'keys revoked and proven dead'),
+    s.rotations ? fig(s.rotations, 'planned rotation') : null,
     s.median_seconds_to_revoke != null && h('span', null, 'median ', h('b', { text: secs(Math.round(s.median_seconds_to_revoke)) }), ' to revoke'),
     fig(s.policy_blocks, 'policy block'), fig(s.human_touches, 'human touch', 'human touches'),
     h('span', null, h('b', { text: money(s.spend_inr) }), ' spent'),

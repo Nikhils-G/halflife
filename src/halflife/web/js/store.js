@@ -86,6 +86,10 @@ export function reduce(m, e) {
         group.title = `${key} leaked in ${d.source_id}`;
         mark(group, 'found');
         m.headline = { tone: 'critical', icon: 'alert', title: `Leak found: ${key}`, sub: `Live in ${d.source_id}. The agent is on it.` };
+      } else if (msg.startsWith('Rotation order')) { // planned maintenance: no leak, no exposure window
+        const who = ((msg.match(/\(([^)]*)\)/) || [])[1] || 'requested').replace(/^retry, /, '');
+        group.title = `Rotation of ${key} ${who}`;
+        m.headline = { tone: 'accent', icon: 'refresh', title: `Rotating ${key.split('@')[0]}`, sub: `Planned maintenance (${who}): a new key, every service moved, the old key revoked and proven dead. Nothing leaked.` };
       } else if (msg.startsWith('Halflife restarted')) {
         group.title = 'Resuming after a restart';
         m.headline = { tone: 'accent', icon: 'refresh', title: 'Resuming after a restart', sub: msg };
@@ -185,7 +189,9 @@ export function reduce(m, e) {
       const fixed = g?.steps.includes('revoked');
       const asked = g?.rows.some((r) => r.icon === 'phone');
       if (!fixed && !asked) {
-        m.headline = g?.steps.includes('found')
+        m.headline = String(g?.source || '').startsWith('order-')
+          ? { tone: 'warning', icon: 'pause', title: 'Rotation not done', sub: 'A safety rule held it back, and the current key still works. Open Activity to see why.' }
+          : g?.steps.includes('found')
           ? { tone: 'warning', icon: 'pause', title: 'Leak not fixed yet', sub: 'The key still works: a safety rule held the rotation back. Open Activity to see why.' }
           : { tone: 'good', icon: 'check', title: 'Nothing to rotate', sub: 'The last item held no live key. Nothing was changed.' };
       }
@@ -245,7 +251,10 @@ function effects(m, g, e, tool, a, r) {
         m.lastWindow = g.window;
       }
       for (const c of r.outsider_sessions_cut || []) if (m.strangers[c]) m.strangers[c].cut = true;
-      m.headline = {
+      m.headline = String(g?.source || '').startsWith('order-') ? {
+        tone: 'good', icon: 'check', title: `Rotated: ${r.key} revoked` + (r.proved_dead ? ' and proven dead' : ''),
+        sub: 'Every service moved to the new key with no downtime. Nothing leaked, so no incident was filed.',
+      } : {
         tone: 'good', icon: 'check',
         title: `Fixed${r.seconds_from_detection != null ? ` in ${r.seconds_from_detection} s` : ''}: ${r.key} revoked` + (r.proved_dead ? ' and proven dead' : ''),
         sub: (r.outsider_sessions_cut?.length ? `${list(r.outsider_sessions_cut)} cut off. ` : '') + 'A login with the old key is ' + (r.proved_dead ? 'refused.' : 'not confirmed dead.'),

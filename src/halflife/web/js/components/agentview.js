@@ -89,7 +89,7 @@ function moment(upto) {
   const strangers = Object.values(m.strangers);
   const node = h('div', { class: 'moment' },
     headlineNode(m.headline),
-    g && h('div', { class: 'steps flat', role: 'list', 'aria-label': 'Steps of the job' }, ...STEPS.map(([id, label]) => h('span', { role: 'listitem', class: g.steps.includes(id) ? 'done' : '' },
+    g?.window && h('div', { class: 'steps flat', role: 'list', 'aria-label': 'Steps of the job' }, ...STEPS.map(([id, label]) => h('span', { role: 'listitem', class: g.steps.includes(id) ? 'done' : '' },
       icon(g.steps.includes(id) ? 'check' : 'minus'), label, h('span', { class: 'sr-only', text: g.steps.includes(id) ? ' (done)' : ' (not yet)' })))),
     win ? win.node : null,
     strangers.length > 0 && h('ul', { class: 'rows' }, ...strangers.map((o) => h('li', { class: 'row', style: 'grid-template-columns:auto minmax(0,1fr)' },

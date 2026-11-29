@@ -66,3 +66,24 @@ test('every new record is kept raw, once, and the buffer is bounded', () => {
   assert.equal(many.raw.length, 3000);
   assert.equal(many.raw[0].seq, 101);
 });
+
+test('a rotation order reads as planned maintenance: no leak, no exposure window, then "Rotated"', () => {
+  let seq = 0;
+  /** @param {string} type @param {Record<string, any>} data */
+  const ev = (type, data) => ({ seq: ++seq, ts: 1000 + seq, run: 'watch', type, data });
+  const m = run([
+    ev('trigger', { source_id: 'order-1', message: 'Rotation order order-1 (requested by an operator): rotate ⟦payments-key@v1⟧ with zero downtime. Order evidence ev_1 authorizes it.' }),
+    ev('tool.pending', { call: 1, tool: 'read_source', args: { source_id: 'order-1' } }),
+    ev('tool.done', { call: 1, tool: 'read_source', result: { source_id: 'order-1', scanner_findings: [{ kind: 'rotation_order', key: 'payments-key@v1', evidence_id: 'ev_1' }] } }),
+  ]);
+  const g = m.groups[m.groups.length - 1];
+  assert.equal(g.window, null);
+  assert.equal(g.title, 'Rotation of payments-key@v1 requested by an operator');
+  assert.equal(m.headline.title, 'Rotating payments-key');
+  assert.doesNotMatch(m.headline.title + m.headline.sub + g.rows.map((r) => r.text).join(), /leak found|leaked in|still works/i);
+  assert.match(g.rows[0].text, /order-1 orders a rotation of payments-key@v1; nothing leaked/);
+  for (const e of [ev('tool.pending', { call: 2, tool: 'revoke', args: { credential: 'payments-key' } }),
+    ev('tool.done', { call: 2, tool: 'revoke', result: { revoked: true, key: 'payments-key@v1', proved_dead: true, seconds_from_detection: 21 } })]) reduce(m, e);
+  assert.equal(m.headline.title, 'Rotated: payments-key@v1 revoked and proven dead');
+  assert.doesNotMatch(m.headline.title, /Fixed/);
+});

@@ -51,6 +51,8 @@ export function done(tool, a, r, onRecord = {}) {
       /** @type {{kind: string, key?: string}[]} */
       const f = r.scanner_findings || [];
       const live = [...new Set(f.filter((x) => x.kind === 'live_leak').map((x) => String(x.key)))];
+      const ordered = [...new Set(f.filter((x) => x.kind === 'rotation_order').map((x) => String(x.key)))];
+      if (ordered.length) return { tone: 'accent', icon: 'refresh', text: `${r.source_id} orders a rotation of ${list(ordered)}; nothing leaked` };
       if (live.length) return { tone: 'critical', icon: 'alert', text: `${r.source_id} contains ${list(live)}, and it still works` };
       const what = f.some((x) => x.kind === 'dead_key') ? 'only a key that is already revoked' : f.length ? 'a secret Halflife does not manage' : 'no managed key';
       return { tone: 'neutral', icon: 'file', text: `${r.source_id} contains ${what}` };

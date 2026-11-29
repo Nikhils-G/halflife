@@ -2,7 +2,7 @@
 // events in src/halflife/events.py; tests/web/store.test.js runs the reducer over real traces, so drift fails CI.
 
 /**
- * @typedef {{public: boolean, can_stop: boolean, can_answer: boolean, can_leak: boolean, needs_token: boolean, demo_busy: boolean, demo_paused?: string|null}} Session
+ * @typedef {{public: boolean, can_stop: boolean, can_answer: boolean, can_leak: boolean, needs_token: boolean, demo_busy: boolean, demo_paused?: string|null, can_rotate?: boolean}} Session
  * @typedef {{incidents: {total: number, breach: number, exposure: number, none: number},
  *   time_to_revoke_s: {count: number, median: number|null, fastest: number|null, slowest: number|null},
  *   keys_revoked: number, policy_blocks: number, model_spend_inr: number, waiting: number, killed: boolean}} Overview
@@ -14,12 +14,12 @@
  * @typedef {{client: string, claims_to_be?: string|null, sessions?: number, statements?: Record<string, number>,
  *   failed_logins_after_revoke?: number, cut_by_revoke?: boolean, refunded?: number}} Outsider
  * @typedef {{at: string, ts?: number, what: string}} TimelineEntry
- * @typedef {{n: number, at: number|null, trigger: string, incident: string|null, source: string|null, severity: string|null,
+ * @typedef {{n: number, kind?: 'incident'|'rotation', key?: string|null, at: number|null, trigger: string, incident: string|null, source: string|null, severity: string|null,
  *   credential: string|null, seconds_to_revoke: number|null, proved_dead: boolean|null, policy_blocks: number,
  *   human_touches: number, cost_inr: number, trace: boolean}} LedgerEntry
  * @typedef {{since: number|null, incidents: number, keys_revoked_and_proven_dead: number, median_seconds_to_revoke: number|null,
  *   policy_blocks: number, human_touches: number, spend_inr: number, last_at: number|null, by_trigger: Record<string, number>,
- *   chain_ok: boolean, chain_detail: string}} LedgerSummary
+ *   rotations?: number, rotations_proven_dead?: number, chain_ok: boolean, chain_detail: string}} LedgerSummary
  * @typedef {{summary: LedgerSummary, incidents: LedgerEntry[]}} Ledger
  * @typedef {{human_touches: number, actions: number, model_decisions: number, retries: number, fallbacks: number,
  *   rollbacks: number, escalations: number, policy_blocks: number, seconds_to_revoke: number|null, cost_inr: number}} Scorecard
@@ -31,7 +31,8 @@
  * @typedef {{credential: string, version: number, state: 'current'|'old'|'revoked', in_inventory: boolean}} KeyInUse
  * @typedef {{service: string, ok: boolean, keys: KeyInUse[], errors: string[]}} Service
  * @typedef {{credential: string, owner?: string|null, tier?: string|null, current_key: string,
- *   versions: {key: string, revoked: boolean}[], rotating: boolean, waiting_for_human: boolean, mode?: string}} Credential
+ *   versions: {key: string, revoked: boolean}[], rotating: boolean, waiting_for_human: boolean, mode?: string,
+ *   created_at?: number|null, rotate_every_days?: number|null, next_rotation_at?: number|null}} Credential
  * @typedef {{id: string, asked_at: number, credential?: string|null, update?: boolean, question: string, answered: boolean}} Question
  * @typedef {{rule: string, description: string, blocked: number}} Rule
  * @typedef {{ok: boolean, records: number, detail: string, run: string}} Audit

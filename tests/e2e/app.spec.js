@@ -44,7 +44,7 @@ function problems(page) {
 const PAGES = /** @type {const} */ ([
   ['#/', 'Overview', 'Recent incidents'], ['#/activity', 'Activity', 'Newest alert first'], ['#/incidents', 'Incidents', 'What happened'],
   ['#/incidents/INC-001', 'INC-001', 'Remediation proof'], ['#/keys', 'Keys', 'orders-db'], ['#/safety', 'Safety', 'Rules enforced in code'],
-  ['#/connect', 'Connect', 'Alerts out: Slack or Discord'], ['#/history', 'History', 'Every incident since launch'],
+  ['#/connect', 'Connect', 'Alerts out: Slack or Discord'], ['#/history', 'History', 'Every incident and rotation since launch'],
 ]);
 
 for (const width of [1280, 320]) {
@@ -301,4 +301,42 @@ test('the theme choice is remembered', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('Rotate now asks first, says why when it is refused, and then shows the work in Activity', async ({ page }) => {
+  const errors = problems(page);
+  let calls = 0;
+  const creds = fixtures['/v1/credentials'].map((/** @type {any} */ c) => ({ ...c, created_at: Date.now() / 1000 - 7200, rotate_every_days: 30, next_rotation_at: Date.now() / 1000 + 29 * 86400 }));
+  await mock(page, {
+    '/v1/session': { ...fixtures['/v1/session'], can_rotate: true },
+    '/v1/credentials': creds,
+    'POST /v1/credentials/orders-db/rotate': (/** @type {any} */ route) => (++calls === 1
+      ? route.fulfill({ status: 409, json: { detail: 'another rotation is open or waiting: one credential at a time' } })
+      : route.fulfill({ status: 202, json: { ordered: 'order-1', credential: 'orders-db' } })),
+  });
+  await page.goto('/?snapshot#/keys');
+  const section = page.getByRole('region', { name: 'orders-db' });
+  await expect(section.getByText('Current key made 2 h ago')).toBeVisible();
+  await expect(section.getByText(/Rotated every 30 days, next on/)).toBeVisible();
+  await section.getByRole('button', { name: 'Rotate now' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rotate orders-db now?' });
+  await expect(dialog).toContainText('Nothing leaked');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(calls).toBe(0); // asking is not doing
+  await section.getByRole('button', { name: 'Rotate now' }).click();
+  await dialog.getByRole('button', { name: 'Rotate now' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Not now. Another rotation is open or waiting: one credential at a time.');
+  await dialog.getByRole('button', { name: 'Rotate now' }).click();
+  await expect(page).toHaveURL(/#\/activity$/);
+  await expect(dialog).toBeHidden();
+  expect(calls).toBe(2);
+  expect(errors.filter((e) => !e.includes('409'))).toEqual([]);
+});
+
+test('without the right to rotate there is no Rotate now, and a plan-mode key never offers it', async ({ page }) => {
+  await mock(page, { '/v1/credentials': fixtures['/v1/credentials'].map((/** @type {any} */ c, /** @type {number} */ i) => ({ ...c, mode: i === 0 ? 'plan' : c.mode })) });
+  await page.goto('/#/keys');
+  await expect(page.getByRole('region').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rotate now' })).toHaveCount(0);
 });

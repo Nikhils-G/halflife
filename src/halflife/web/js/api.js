@@ -115,6 +115,8 @@ export const api = {
   stop: () => request('/v1/stop', { method: 'POST' }),
   /** Public demo only. @returns {Promise<{injected?: string, busy?: string}>} */
   leak: () => request('/leak', { method: 'POST' }),
+  /** A rotation order: a fresh key although nothing leaked. @param {string} credential @returns {Promise<{ordered: string, credential: string}>} */
+  rotate: (credential) => request('/v1/credentials/' + encodeURIComponent(credential) + '/rotate', { method: 'POST' }),
   /** @param {string} source */
   testFinding: (source) => request('/v1/findings', { method: 'POST', body: { source, kind: 'tickets', text: 'Test finding sent from the Halflife dashboard. It contains no secret.' } }),
 };

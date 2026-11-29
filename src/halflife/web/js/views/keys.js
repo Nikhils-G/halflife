@@ -2,7 +2,7 @@
 
 import { h, icon, status } from '../dom.js';
 import { api } from '../api.js';
-import { list as words } from '../format.js';
+import { list as words, when } from '../format.js';
 import { resource } from '../resource.js';
 import { bind, empty, skeleton } from '../components/state.js';
 
@@ -13,6 +13,26 @@ function state(c) {
   if (c.waiting_for_human) return status('warning', 'phone', 'Waiting for a human');
   if (c.rotating) return status('accent', 'refresh', 'Rotating');
   return status('good', 'check', 'Steady');
+}
+
+const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+/** How old the key is and when its tier's schedule rotates it next. @param {Credential} c */
+function age(c) {
+  return h('p', { class: 'keyage' },
+    c.created_at ? h('span', null, 'Current key made ', when(c.created_at)) : null,
+    h('span', { text: c.rotate_every_days ? `Rotated every ${c.rotate_every_days} days` + (c.next_rotation_at ? `, next on ${day.format(c.next_rotation_at * 1000)}` : '')
+      : 'No rotation schedule' }));
+}
+
+/** Rotate now, for whoever may: the operator, or a visitor on the public demo. @param {Credential} c @param {import('../main.js').Context} ctx */
+function rotateButton(c, ctx) {
+  const s = ctx.session();
+  if (!s.can_rotate || c.mode === 'plan') return null;
+  const why = c.rotating ? 'This key is being rotated right now' : c.waiting_for_human ? 'This key waits for a human'
+    : s.demo_paused || (s.demo_busy ? 'The agent is handling an item; one at a time' : '');
+  return h('button', { class: 'btn', type: 'button', disabled: Boolean(why), title: why || 'A fresh key now, with zero downtime; nothing needs to leak first',
+    onclick: () => ctx.confirmRotate(c.credential) }, icon('refresh'), 'Rotate now');
 }
 
 /** @param {import('../main.js').Context} ctx */
@@ -28,7 +48,9 @@ export function keys(ctx) {
       const strangers = Object.values(ctx.store.model.strangers).filter((o) => o.credential === c.credential);
       return h('section', { class: 'section', 'aria-label': c.credential },
         h('header', null, h('h2', { class: 'plain', text: c.credential }), state(c),
-          h('span', { class: 'aside', text: [c.owner && `owned by ${c.owner}`, c.tier && `${c.tier} tier`].filter(Boolean).join(' · ') })),
+          h('span', { class: 'aside', text: [c.owner && `owned by ${c.owner}`, c.tier && `${c.tier} tier`].filter(Boolean).join(' · ') }),
+          rotateButton(c, ctx)),
+        age(c),
         h('ul', { class: 'rows' }, ...[...c.versions].reverse().map((v) => {
           const version = Number(v.key.split('@v')[1]);
           const kind = v.revoked ? 'revoked' : v.key === c.current_key ? 'current' : 'old';
