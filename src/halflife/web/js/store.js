@@ -2,7 +2,7 @@
 // over the committed real traces. Views read the model and re-render when it changes.
 
 import { doing, done, ruleText } from './phrases.js';
-import { list } from './format.js';
+import { list, readable } from './format.js';
 
 /** @typedef {import('./types.js').AuditEvent} AuditEvent */
 /** @typedef {import('./types.js').Group} Group */
@@ -95,7 +95,7 @@ export function reduce(m, e) {
       return true;
     }
     case 'llm.response':
-      if (String(d.content || '').trim() && (d.tool_calls || []).length) push(m, e, { kind: 'thought', icon: 'minus', text: String(d.content).trim().slice(0, 260) });
+      if (String(d.content || '').trim() && (d.tool_calls || []).length) push(m, e, { kind: 'thought', icon: 'minus', text: readable(String(d.content).trim()).slice(0, 260) });
       return true;
     case 'llm.fallback':
       push(m, e, { tone: 'warning', icon: 'refresh', text: `Model API failed twice: switched to the backup model (${d.model_to})` });

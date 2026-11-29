@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ago, list, money, plural, secs } from '../../src/halflife/web/js/format.js';
+import { ago, list, money, plural, readable, secs } from '../../src/halflife/web/js/format.js';
 
 const plain = (/** @type {string} */ s) => s.replaceAll(' ', ' ');
 
@@ -17,6 +17,12 @@ test('durations read at a glance', () => {
   assert.equal(plain(secs(21)), '21 s');
   assert.equal(plain(secs(134)), '2 min 14 s');
   assert.equal(plain(secs(7260)), '2 h 1 min');
+});
+
+test('engine and model text reads as words', () => {
+  assert.equal(readable('ValueError: postgres-superuser is not rotated by Halflife'), 'postgres-superuser is not rotated by Halflife');
+  assert.equal(readable('`postgres-superuser` is not a credential Halflife rotates'), 'postgres-superuser is not a credential Halflife rotates');
+  assert.equal(readable('Value: 3 errors'), 'Value: 3 errors'); // only a real exception name in front is removed
 });
 
 test('lists, counts and money', () => {

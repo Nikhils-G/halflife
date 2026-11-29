@@ -35,6 +35,10 @@ export const secs = (n) => (n == null ? '–' : n < 120 ? n + ' s' : n < 7200 ?
 /** @param {number} inr */
 export const money = (inr) => '₹' + inr.toFixed(2);
 
+/** Text from the engine or the model, without what only a programmer reads: an exception's class name in front
+ * ("ValueError: …") and markdown backticks. @param {string} text */
+export const readable = (text) => text.replace(/^[A-Z]\w*(?:Error|Exception): /, '').replace(/`([^`]*)`/g, '$1');
+
 /** "a, b and c" @param {string[]} items */
 export function list(items) {
   return items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0] || '';
