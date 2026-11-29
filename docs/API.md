@@ -12,7 +12,7 @@ incidents and key status, answer an escalation, or pull the kill switch.
 | Endpoint | Needs |
 | --- | --- |
 | `POST /v1/findings` | `X-Halflife-Signature: sha256=<HMAC-SHA256 of the raw body>`, keyed with `HALFLIFE_WEBHOOK_SECRET` (how GitHub and GitGuardian sign webhooks), or `Authorization: Bearer <HALFLIFE_API_TOKEN>` |
-| `POST /v1/escalations/{credential}/answer`, `POST /v1/stop` | `Authorization: Bearer <HALFLIFE_API_TOKEN>` |
+| `POST /v1/escalations/{credential}/answer`, `POST /v1/stop`, `POST /v1/credentials/{credential}/rotate`, `POST /v1/integrations/events/test` | `Authorization: Bearer <HALFLIFE_API_TOKEN>` (on the public demo, visitors may rotate with the same guards as Leak a key) |
 | Reads (`GET`) | nothing: no secret value ever appears in them, only labels like `orders-db@v1` |
 
 With neither variable set, a local install is open (it listens on 127.0.0.1 only), except that answering and
@@ -71,6 +71,13 @@ curl http://127.0.0.1:8808/v1/ledger                    # every incident since l
 curl http://127.0.0.1:8808/v1/ledger/12/trace           # a past incident's audit records (the newest 300 are kept)
 curl "http://127.0.0.1:8808/v1/events?after=120"        # audit events after a sequence number (or ?before=, ?limit=)
 curl -N http://127.0.0.1:8808/stream                    # every audit event, live (server-sent events)
+curl http://127.0.0.1:8808/v1/agent                     # the agent's exact instructions, every tool (and whether it writes), every rule
+curl http://127.0.0.1:8808/v1/audit/records             # the live audit log exactly as written, so a client can re-check the chain itself
+curl http://127.0.0.1:8808/v1/examples                  # the real runs committed in traces/, to watch and verify without a key
+curl http://127.0.0.1:8808/v1/examples/decoy-trip       # one of them, record by record, exactly as written
+curl http://127.0.0.1:8808/v1/doctor                    # read-only system check: does halflife.toml match the systems it describes
+curl http://127.0.0.1:8808/v1/drift                     # services using a credential they are not on record for, with the toml lines that fix it
+curl http://127.0.0.1:8808/badge.svg                    # a live badge for a README: keys revoked and proven dead, median time
 ```
 
 `/v1/incidents` takes `?severity=breach|exposure|none`, `?limit=` and `?before=<incident id>`; each row has a `status`
@@ -100,6 +107,11 @@ escalations, policy blocks, seconds to revoke and model cost.
 curl -X POST http://127.0.0.1:8808/v1/escalations/orders-cache/answer \
   -H "Authorization: Bearer $HALFLIFE_API_TOKEN" -H 'Content-Type: application/json' \
   -d '{"note": "fixed the worker allowlist, go ahead"}'
+
+# rotate a key although nothing leaked: the same zero-downtime rotation and proof, no incident (202 {"ordered": "order-3"});
+# 409 with the reason while another rotation is open or waiting, or when it would use up what the hourly limit keeps
+# for a real leak; 404 for a credential Halflife never rotates (superuser, decoy)
+curl -X POST http://127.0.0.1:8808/v1/credentials/payments-key/rotate -H "Authorization: Bearer $HALFLIFE_API_TOKEN"
 
 # the kill switch: pending calls are cancelled, every later action is denied, a model-free cleanup runs
 curl -X POST http://127.0.0.1:8808/v1/stop -H "Authorization: Bearer $HALFLIFE_API_TOKEN"
