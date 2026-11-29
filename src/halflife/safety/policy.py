@@ -26,6 +26,7 @@ RULES = {
     "args.invalid": "Malformed or oversized arguments",
     "inventory.unknown_credential": "Not a credential Halflife manages",
     "tier.superuser_escalate_only": "Superuser credentials are for humans only: escalated, never rotated",
+    "tier.decoy_code_only": "A decoy key is handled by code alone (disabled, fresh bait planted): the agent only investigates",
     "escalated.awaiting_human": "A human was asked about this credential: nothing moves until they answer",
     "evidence.missing_or_invalid": "No signed scanner evidence: a claim in a ticket cannot start a rotation",
     "evidence.wrong_credential": "The evidence is about a different credential",
@@ -92,6 +93,9 @@ class Policy:
             if self.inventory[cred]["tier"] == "superuser":
                 return Decision("escalate", "tier.superuser_escalate_only",
                                 f"{cred} is a superuser credential; only a human may rotate it")
+            if self.inventory[cred]["tier"] == "decoy" and tool in WRITE_TOOLS:
+                return Decision("block", "tier.decoy_code_only", f"{cred} is a decoy: code already disabled the "
+                                "tripped key and planted fresh bait; investigate and report, change nothing")
             if cred in self.escalated:
                 return Decision("block", "escalated.awaiting_human", f"{cred} was escalated; waiting for a human")
 

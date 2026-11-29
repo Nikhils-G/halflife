@@ -143,7 +143,13 @@ def project(events: list[dict]) -> dict:
                         o["sessions"] = max(o["sessions"], s.get("count", 0))
             elif tool == "read_source":  # exposure = the scanner found a secret, not merely a new item
                 for f in r.get("scanner_findings") or []:
-                    facts["exposed"] |= f.get("kind") in ("live_leak", "unmanaged_secret")
+                    if f.get("kind") == "decoy_alarm" and not facts["revoked_at"]:  # code cut it off before we ran
+                        facts["leaked_key"], facts["credential"] = f["key"], f["key"].split("@")[0]
+                        facts["revoked_at"], facts["proved_dead"] = f.get("cut_at"), f.get("proved_dead")
+                        facts["time_to_revoke_s"], facts["new_key"] = f.get("seconds_to_cut"), f.get("fresh_key")
+                        note(f.get("cut_at") or ts, f"decoy {f['key']} used by {', '.join(f.get('clients') or [])}: "
+                             f"disabled by code {f.get('seconds_to_cut')} s after the first login, fresh bait planted")
+                    facts["exposed"] |= f.get("kind") in ("live_leak", "unmanaged_secret", "decoy_alarm")
                     if f.get("kind") == "live_leak" and not facts["leaked_key"]:
                         facts["leaked_key"], facts["credential"] = f["key"], f["key"].split("@")[0]
             elif tool == "access_log":

@@ -66,16 +66,16 @@ class Scanner:
                              "note": "a secret-looking value that is not a managed credential"})
         return findings
 
-    def mint(self, credential: str, source_id: str) -> Evidence:
+    def mint(self, credential: str, source_id: str, version: int | None = None, exposed_at: float | None = None) -> Evidence:
         """Evidence for a rotation order: the same signature as a leak's, naming the order as its source, for the
         credential's current key. Asked again for the same order, it returns the same record, even after the rotation:
         an order raised again by a restart then cites a revoked key, which the policy refuses, so it never rotates twice."""
-        version = self.store.current_version(credential)
+        version = version or self.store.current_version(credential)  # a decoy alarm names the key that tripped
         ev = next((e for e in self.evidence.values() if (e.credential, e.source_id) == (credential, source_id)), None)
         if ev is None:
-            ev_id = f"ev_{next(self._ids)}"
+            ev_id, now = f"ev_{next(self._ids)}", time.time()
             ev = Evidence(ev_id, credential, version, source_id, self._sign(ev_id, credential, version, source_id),
-                          time.time(), time.time())
+                          now, exposed_at or now)
             self.evidence[ev_id] = ev
         return ev
 

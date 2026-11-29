@@ -87,3 +87,21 @@ test('a rotation order reads as planned maintenance: no leak, no exposure window
   assert.equal(m.headline.title, 'Rotated: payments-key@v1 revoked and proven dead');
   assert.doesNotMatch(m.headline.title, /Fixed/);
 });
+
+test('a decoy trip is one story: code cuts the intruder off, then the agent investigates in the same group', () => {
+  let seq = 0;
+  /** @param {string} type @param {Record<string, any>} data */
+  const ev = (type, data) => ({ seq: ++seq, ts: 2000 + seq, run: 'watch', type, data });
+  const m = run([
+    ev('decoy.tripped', { source_id: 'decoy-1', credential: 'orders-db-decoy', key: 'orders-db-decoy@v1', fresh_key: 'orders-db-decoy@v2', clients: ['external-1'], seconds_to_cut: 4, proved_dead: true }),
+  ]);
+  assert.equal(m.headline.title, 'Intruder caught by a decoy: cut off in 4 s');
+  assert.equal(m.strangers['external-1'].cut, true);
+  const groups = m.groups.length;
+  reduce(m, ev('trigger', { source_id: 'decoy-1', message: 'Decoy alarm decoy-1: someone logged in with the planted key ⟦orders-db-decoy@v1⟧ (evidence ev_1) from external-1.' }));
+  assert.equal(m.groups.length, groups, 'the alarm continues the group the cut began');
+  assert.match(m.headline.title, /Investigating the decoy alarm on orders-db-decoy/);
+  const g = m.groups[m.groups.length - 1];
+  assert.deepEqual(g.rows.map((r) => r.tone), ['critical', 'good']);
+  assert.match(g.rows[1].text, /Code disabled it 4 s after the first login.*Fresh bait orders-db-decoy@v2 planted/);
+});

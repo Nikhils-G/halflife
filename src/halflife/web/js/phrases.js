@@ -51,6 +51,8 @@ export function done(tool, a, r, onRecord = {}) {
       /** @type {{kind: string, key?: string}[]} */
       const f = r.scanner_findings || [];
       const live = [...new Set(f.filter((x) => x.kind === 'live_leak').map((x) => String(x.key)))];
+      const decoy = f.find((x) => x.kind === 'decoy_alarm');
+      if (decoy) return { tone: 'critical', icon: 'userx', text: `${r.source_id}: the decoy ${decoy.key} was used; code already disabled it` };
       const ordered = [...new Set(f.filter((x) => x.kind === 'rotation_order').map((x) => String(x.key)))];
       if (ordered.length) return { tone: 'accent', icon: 'refresh', text: `${r.source_id} orders a rotation of ${list(ordered)}; nothing leaked` };
       if (live.length) return { tone: 'critical', icon: 'alert', text: `${r.source_id} contains ${list(live)}, and it still works` };

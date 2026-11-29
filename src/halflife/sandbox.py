@@ -78,7 +78,7 @@ def reset() -> dict:
 
     rotators = {"postgres": _pw(), "valkey": _pw(), "payments": _pw()}
     first = {name: ("pay_live_" + _pw() if engine == "payments" else _pw()) for name, (engine, _) in CREDENTIALS.items()}
-    _bootstrap_postgres(super_pw, rotators["postgres"], first["orders-db"])
+    _bootstrap_postgres(super_pw, rotators["postgres"], first["orders-db"], first.get("orders-db-decoy", _pw()))
     _bootstrap_valkey(rotators["valkey"], first["orders-cache"])
     _bootstrap_payments(rotators["payments"], {pair[0]: first[name] for name, (engine, pair) in CREDENTIALS.items()
                                                if engine == "payments"})
@@ -93,6 +93,9 @@ def reset() -> dict:
     from .fixes import ensure_repo  # the company's git repository, where Halflife proposes fixes
     shutil.rmtree(SANDBOX / "repo", ignore_errors=True)
     ensure_repo()
+    from .decoys import names, plant  # the bait, where an attacker who gets the repository looks first
+    for name in names():
+        plant(store, name)
     return rotators
 
 
@@ -105,7 +108,7 @@ def rotators() -> dict:
                                                   ("payments", "HALFLIFE_ROTATOR_PAYMENTS")) if os.environ.get(v)}
 
 
-def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
+def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str, decoy_pw: str) -> None:
     with psycopg.connect(**PG, user="postgres", password=super_pw, autocommit=True) as conn:
         q = lambda s, **kw: conn.execute(sql.SQL(s).format(**kw))  # noqa: E731
         q("CREATE ROLE orders_app NOLOGIN")
@@ -113,7 +116,10 @@ def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
         q("CREATE ROLE orders_b NOLOGIN IN ROLE orders_app")
         # least privilege: may only manage the two orders identities and end their sessions
         q("CREATE ROLE rotator LOGIN CREATEROLE PASSWORD {pw}", pw=sql.Literal(rotator_pw))
-        q("GRANT orders_a, orders_b TO rotator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE")
+        # the decoy pair: real logins nothing legitimate uses, with no rights at all; any login is an alarm
+        q("CREATE ROLE orders_replica_a LOGIN PASSWORD {pw}", pw=sql.Literal(decoy_pw))
+        q("CREATE ROLE orders_replica_b NOLOGIN")
+        q("GRANT orders_a, orders_b, orders_replica_a, orders_replica_b TO rotator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE")
         q("GRANT pg_signal_backend TO rotator")
         # see who is connected and from where (needed once INHERIT is off), never the data
         q("GRANT pg_read_all_stats TO rotator")
@@ -121,6 +127,8 @@ def _bootstrap_postgres(super_pw: str, rotator_pw: str, orders_pw: str) -> None:
         q("ALTER TABLE orders OWNER TO orders_app")
         q("ALTER ROLE orders_a SET log_statement = 'all'")  # what an intruder runs with a leaked key
         q("ALTER ROLE orders_b SET log_statement = 'all'")
+        q("ALTER ROLE orders_replica_a SET log_statement = 'all'")  # what an intruder tries with the bait
+        q("ALTER ROLE orders_replica_b SET log_statement = 'all'")
 
 
 def _bootstrap_valkey(rotator_pw: str, cache_pw: str) -> None:

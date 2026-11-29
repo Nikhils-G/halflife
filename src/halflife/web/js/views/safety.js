@@ -61,7 +61,10 @@ export function safety(ctx) {
       isEmpty: (list) => !list.length,
       empty: () => empty('key', 'No credentials listed', 'List them in halflife.toml, each with a tier.'),
       render: (list) => h('ul', { class: 'rows' },
-        ...list.map((c) => h('li', { class: 'row control' }, h('span', { class: 'name mono', text: c.credential }),
+        ...list.map((c) => c.tier === 'decoy' ? h('li', { class: 'row control' }, h('span', { class: 'name mono', text: c.credential }),
+          h('span', null, status('neutral', 'eye', 'Decoy: code only'),
+            h('span', { class: 'why', text: 'Planted bait. A login with it is answered by code at once (disabled, fresh bait planted); the agent only investigates and reports.' })), h('span'))
+          : h('li', { class: 'row control' }, h('span', { class: 'name mono', text: c.credential }),
           h('span', null, status(c.mode === 'autonomous' ? 'good' : c.mode === 'supervised' ? 'warning' : 'neutral',
             c.mode === 'autonomous' ? 'zap' : c.mode === 'supervised' ? 'eye' : 'file', MODE[c.mode || 'autonomous'][0]),
           h('span', { class: 'why', text: MODE[c.mode || 'autonomous'][1] + (c.tier ? ` Tier: ${c.tier}.` : '') })), h('span'))),

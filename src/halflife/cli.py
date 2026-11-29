@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, github, incidents, ledger, orders, sandbox
+from . import chaos, decoys, github, incidents, ledger, orders, sandbox
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -46,6 +46,12 @@ class Runtime:
 
     def trigger_for(self, source_id: str, kind: str) -> str:
         """What the watcher tells the agent when a new item lands: a scanner alert, a new report, or a rotation order."""
+        if kind == "alarms":  # a decoy tripped; code already cut the intruder off. Its evidence names the tripped key
+            alarm = decoys.read(source_id)
+            ev = self.scanner.mint(alarm["credential"], source_id, alarm["version"], alarm.get("planted_at"))
+            msg = decoys.message(source_id, alarm, ev)
+            self.log.emit("trigger", source_id=source_id, message=msg)
+            return msg
         if kind == "orders":  # nothing leaked: the order gets its own signed evidence, so the policy checks still apply
             order = orders.read(source_id)
             msg = orders.message(source_id, order, self.scanner.mint(order["credential"], source_id))
@@ -86,6 +92,12 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
             await asyncio.to_thread(chaos.restart_db)
         rt.background.append(asyncio.create_task(blip()))
         return [(chaos.leak_chat(rt.store), "chat")]
+    if scenario == "decoy-trip":  # nobody reports anything: an attacker logs in with the planted backup key
+        from .fixes import REPO
+        since = time.time() - 2
+        rt.background.append(asyncio.create_task(chaos.intruder(REPO / decoys.BAIT, 4)))
+        sid = await decoys.wait(rt.engine, since)
+        return [(sid, "alarms")] if sid else []
     if scenario == "rotate-now":  # an operator asks for a fresh payment key; nothing leaked
         return [(orders.write("payments-key", "operator"), "orders")]
     if scenario == "leak-api-intruder":  # a payment key in a ticket, and a bot already refunding money with it
@@ -100,7 +112,7 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
 
 
 SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder",
-             "leak-faults", "leak-api-intruder", "rotate-now"]
+             "leak-faults", "leak-api-intruder", "rotate-now", "decoy-trip"]
 SCENARIO_FAULTS = {"leak-faults": {2, 3}}  # model calls that fail on purpose
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-intruder", "fake-ticket", "leak-cache-broken", "leak-chat"]
@@ -226,7 +238,8 @@ async def ingest(report: Path, mode: str) -> None:
     print(f"\ntrace: {rt.log.path}  cost ₹{llm.cost_inr:.3f}", flush=True)
 
 
-PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks", "leak-api"]
+PUBLIC_INCIDENTS = ["leak-intruder", "leak-ci", "leak-chat", "leak-ticket", "fake-ticket", "gitleaks", "leak-api",
+                    "decoy-trip"]
 
 
 def _leak_github(store: SecretStore) -> str:
@@ -236,7 +249,7 @@ def _leak_github(store: SecretStore) -> str:
 
 
 CHAOS = {"leak-ci": chaos.leak_ci, "leak-intruder": chaos.leak_with_intruder, "leak-ticket": chaos.leak_ticket,
-         "leak-api": chaos.leak_with_api_intruder,
+         "leak-api": chaos.leak_with_api_intruder, "decoy-trip": chaos.decoy_trip,
          "leak-chat": chaos.leak_chat,
          "fake-ticket": lambda store: chaos.fake_ticket(), "gitleaks": chaos.gitleaks_report, "leak-github": _leak_github}
 
@@ -352,6 +365,19 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None, rotate), host="127.0.0.1",
                                            port=port, log_level="warning"))
     serving = asyncio.create_task(server.serve())
+
+    async def watch_decoys() -> None:
+        """Every few seconds, any login with a decoy is answered by code at once, even while the agent is busy."""
+        since = time.time() - 300  # a restart looks back; a decoy already answered is disabled, so never twice
+        while not rt.kill.killed:
+            await asyncio.sleep(5)
+            now = time.time()
+            try:
+                await decoys.sweep(rt.engine, since - 2)
+                since = now
+            except Exception as e:  # the database log could not be read this time: look again next round
+                rt.log.emit("decoy.error", error=f"{type(e).__name__}: {e}"[:200])
+    rt.background.append(asyncio.create_task(watch_decoys()))
     q: asyncio.Queue = asyncio.Queue()
     rt.log.subscribers.add(q)
     printer = asyncio.create_task(_drain(q))
