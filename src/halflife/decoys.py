@@ -63,7 +63,7 @@ async def trip(engine, hit: dict) -> str:
     store.add_version(cred, {"credential": cred, "version": version + 1, "identity": fresh,
                              "password": await driver.enable(fresh), "created_at": time.time()})
     store.set_current(cred, version + 1)
-    plant(store, cred)
+    await asyncio.to_thread(plant, store, cred)  # a git commit: off the event loop, behind the repository lock
     services = sandbox.service_addrs()
     alarm = {"credential": cred, "version": version, "key": f"{cred}@v{version}", "fresh_key": f"{cred}@v{version + 1}",
              "clients": sorted({engine._client_label(a, services) for a in hit["addrs"]}),

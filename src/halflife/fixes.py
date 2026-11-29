@@ -12,6 +12,7 @@ The sandbox company's repository lives at .sandbox/repo. Its commits use a bot i
 import difflib
 import re
 import subprocess
+import threading
 
 from .secret_store import SANDBOX
 
@@ -21,6 +22,7 @@ SENSITIVE = re.compile(r"url|password|passwd|token|secret|key", re.I)
 EXPR = re.compile(r"\$\{\{\s*(inputs|secrets|env)\.([A-Za-z0-9_]+)\s*\}\}")
 PRINTS = re.compile(r"\b(echo|printf|print)\b")
 LOCATION = re.compile(r" at (?P<file>[^\s:]+):(?P<line>\d+) commit ")
+REPO_LOCK = threading.Lock()  # one change to the repository at a time: fresh decoy bait can land during a proposal
 
 WORKFLOW = """name: integration-tests
 on: [push]
@@ -62,27 +64,29 @@ def ensure_repo() -> None:
 
 
 def commit_on_main(rel: str, text: str, message: str) -> str:
-    """A developer's commit on main (used by the chaos that leaks a key into a file). Returns the commit hash."""
+    """A commit on main: the chaos that leaks a key into a file, or fresh decoy bait. Returns the commit hash."""
     ensure_repo()
-    git("switch", "-q", "main")
-    (REPO / rel).parent.mkdir(parents=True, exist_ok=True)
-    (REPO / rel).write_text(text)
-    git("add", rel)
-    git("commit", "-q", "-m", message)
-    return git("rev-parse", "HEAD").strip()
+    with REPO_LOCK:
+        git("switch", "-q", "main")
+        (REPO / rel).parent.mkdir(parents=True, exist_ok=True)
+        (REPO / rel).write_text(text)
+        git("add", rel)
+        git("commit", "-q", "-m", message)
+        return git("rev-parse", "HEAD").strip()
 
 
 def _propose(branch: str, rel: str, new_text: str, message: str) -> dict:
     """Commit new_text to rel on a fresh branch from main, and come back to main. Never merges."""
-    git("switch", "-q", "-C", branch, "main")
-    try:
-        (REPO / rel).write_text(new_text)
-        git("add", rel)
-        git("commit", "-q", "-m", message)
-        commit = git("rev-parse", "HEAD").strip()
-        diff = git("diff", "main", branch, "--", rel)
-    finally:
-        git("switch", "-q", "main")
+    with REPO_LOCK:
+        git("switch", "-q", "-C", branch, "main")
+        try:
+            (REPO / rel).write_text(new_text)
+            git("add", rel)
+            git("commit", "-q", "-m", message)
+            commit = git("rev-parse", "HEAD").strip()
+            diff = git("diff", "main", branch, "--", rel)
+        finally:
+            git("switch", "-q", "main")
     return {"proposed": True, "where": "sandbox repository", "branch": branch, "commit": commit[:12], "files": [rel],
             "diff": diff, "merged": False, "review": "a human reviews and merges it; Halflife never merges"}
 
