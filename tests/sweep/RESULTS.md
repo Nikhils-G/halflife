@@ -2,7 +2,7 @@
 
 A scripted caller (no model) handled a leaked database key on the real sandbox: a full rotation writes 34 audit events. For each event k, a fresh leak was handled and STOP landed right after event k. Then the model-free cleanup ran, and a new process recovered from the servers and finished the job, as `halflife watch` does on start.
 
-**34/34 stop points passed** (114.9 s). Each must keep every service up and off revoked keys, run nothing after STOP, and end with the leaked key revoked and refused at login, every service on the new key, the source scrubbed, and intact audit chains.
+**34/34 stop points passed** (144.2 s). Each must keep every service up and off revoked keys, run nothing after STOP, and end with the leaked key revoked and refused at login, every service on the new key, the source scrubbed, and intact audit chains.
 
 | k | STOP after | Call in flight | orders-db key per service after STOP | What the restart did | Result |
 | --- | --- | --- | --- | --- | --- |
