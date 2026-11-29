@@ -340,3 +340,17 @@ test('without the right to rotate there is no Rotate now, and a plan-mode key ne
   await expect(page.getByRole('region').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate now' })).toHaveCount(0);
 });
+
+test('a decoy key shows as planted bait: never offered Rotate now, and Safety says code alone handles it', async ({ page }) => {
+  const decoy = { credential: 'orders-db-decoy', owner: 'security-team', tier: 'decoy', current_key: 'orders-db-decoy@v2', mode: 'autonomous',
+    versions: [{ key: 'orders-db-decoy@v1', revoked: true }, { key: 'orders-db-decoy@v2', revoked: false }], rotating: false, waiting_for_human: false };
+  await mock(page, { '/v1/session': { ...fixtures['/v1/session'], can_rotate: true }, '/v1/credentials': [...fixtures['/v1/credentials'], decoy] });
+  await page.goto('/?snapshot#/keys');
+  const bait = page.getByRole('region', { name: 'orders-db-decoy' });
+  await expect(bait.getByText('Planted bait: no service uses it')).toBeVisible();
+  await expect(bait.getByText('Decoy', { exact: true })).toBeVisible();
+  await expect(bait.getByRole('button', { name: 'Rotate now' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'orders-db', exact: true }).getByRole('button', { name: 'Rotate now' })).toBeVisible();
+  await page.goto('/?snapshot#/safety');
+  await expect(page.getByText('Decoy: code only')).toBeVisible();
+});

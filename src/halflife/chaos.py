@@ -151,6 +151,14 @@ async def intruder(source: Path, minutes: float = 5.0) -> None:
             await asyncio.sleep(3)  # cut off, or the key is dead: try again, like a real bot
 
 
+def decoy_trip(store: SecretStore) -> str:
+    """An attacker who got the company's repository finds the settings backup and logs in with it."""
+    from .decoys import BAIT
+    from .fixes import REPO
+    spawn_intruder(REPO / BAIT, 4)
+    return "intruder using the planted backup key"
+
+
 LEAKED_API_KEY = re.compile(r"pay_(?:live|test)_[A-Za-z0-9_-]{16,}")
 
 

@@ -138,8 +138,16 @@ class Engine:
         findings = self.scanner.scan(source_id, raw, path.stat().st_mtime)
         cited = {f.get("evidence_id") for f in findings}
         order = path.parent.name == "orders"
+        if path.parent.name == "alarms":  # a decoy alarm: written by our own code when a planted key was used
+            from .decoys import read as alarm
+            a = alarm(source_id)
+            findings += [{"kind": "decoy_alarm", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
+                          "source_id": source_id, "clients": a["clients"], "seconds_to_cut": a["seconds_to_cut"],
+                          "cut_at": a["cut_at"], "proved_dead": a["proved_dead"], "fresh_key": a["fresh_key"],
+                          "note": "a planted key nothing legitimate uses was used; code already disabled it"}
+                         for ev in self.scanner.evidence.values() if ev.source_id == source_id]
         for ev in self.scanner.evidence.values():  # evidence outlives redaction: the key is live until revoked
-            if ev.source_id == source_id and ev.id not in cited \
+            if ev.source_id == source_id and ev.id not in cited and not source_id.startswith("decoy-") \
                     and not self.store.read(ev.credential, ev.version).get("revoked"):
                 findings.append({"kind": "rotation_order", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
                                  "source_id": source_id, "note": "a rotation was ordered; nothing leaked"} if order else
@@ -502,7 +510,8 @@ class Engine:
             raw, _ = read_untrusted(self._source_path(source_id))
         except ValueError:
             return items
-        plan = {c for c in self.policy.inventory if self.policy.mode(c) == "plan"}  # left as is on purpose: a plan
+        plan = {c for c in self.policy.inventory if self.policy.mode(c) == "plan"
+                or self.policy.inventory[c]["tier"] == "decoy"}  # left as is on purpose: a plan
         # liveness comes from the evidence, not the text: a leak that was already scrubbed is still a live key
         refused = {"blast_radius.one_at_a_time", "rate.max_rotations_per_hour"} & set(self.blocks)
         for ev in {e.credential: e for e in self.scanner.evidence.values()

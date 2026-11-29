@@ -72,9 +72,30 @@ export function reduce(m, e) {
   const g = current(m);
 
   switch (e.type) {
+    case 'decoy.tripped': { // code answered before any model: the intruder is cut off, fresh bait is planted
+      /** @type {Group} */
+      const group = { id, startedAt: e.ts, source: d.source_id || null, title: `Decoy ${d.key} tripped`, rows: [], steps: [], moved: [], window: null, open: true };
+      for (const old of m.groups) old.open = false;
+      m.groups.push(group);
+      if (m.groups.length > MAX_GROUPS) m.groups.shift();
+      const who = list(d.clients || []) || 'someone';
+      m.strangers = Object.fromEntries((d.clients || []).map((/** @type {string} */ c) => [c, { client: c, credential: d.credential, key: d.key, cut: true }]));
+      push(m, e, { tone: 'critical', icon: 'userx', text: `${who} logged in with the decoy ${d.key}, planted bait that nothing legitimate uses` });
+      push(m, e, { tone: 'good', icon: 'check', text: `Code disabled it ${d.seconds_to_cut} s after the first login, ended its sessions` +
+        (d.proved_dead ? ' and proved a login with it is refused' : '') + `. Fresh bait ${d.fresh_key} planted` });
+      m.headline = { tone: 'critical', icon: 'userx', title: `Intruder caught by a decoy: cut off in ${d.seconds_to_cut} s`,
+        sub: `${who} used ${d.key}, which nothing legitimate uses. Code disabled it before any model was asked; the agent investigates next.` };
+      return true;
+    }
     case 'trigger': {
       const msg = String(d.message || '');
       const key = (msg.match(/⟦([^⟧]+)⟧/) || [])[1] || '';
+      const last = current(m);
+      if (msg.startsWith('Decoy alarm') && last && last.source === d.source_id) { // the same story the cut began
+        last.open = true;
+        m.headline = { tone: 'accent', icon: 'search', title: `Investigating the decoy alarm on ${key.split('@')[0]}`, sub: 'What did the intruder run? Then the incident and the owner. Nothing is rotated: code already cut it off.' };
+        return true;
+      }
       /** @type {Group} */
       const group = { id, startedAt: e.ts, source: d.source_id || null, title: msg, rows: [], steps: [], moved: [], window: null, open: true };
       for (const old of m.groups) old.open = false;
@@ -86,6 +107,9 @@ export function reduce(m, e) {
         group.title = `${key} leaked in ${d.source_id}`;
         mark(group, 'found');
         m.headline = { tone: 'critical', icon: 'alert', title: `Leak found: ${key}`, sub: `Live in ${d.source_id}. The agent is on it.` };
+      } else if (msg.startsWith('Decoy alarm')) { // its cut was before this page opened, or off the record
+        group.title = `Decoy alarm: ${key}`;
+        m.headline = { tone: 'accent', icon: 'search', title: `Investigating the decoy alarm on ${key.split('@')[0]}`, sub: 'Code already cut the intruder off. Nothing is rotated.' };
       } else if (msg.startsWith('Rotation order')) { // planned maintenance: no leak, no exposure window
         const who = ((msg.match(/\(([^)]*)\)/) || [])[1] || 'requested').replace(/^retry, /, '');
         group.title = `Rotation of ${key} ${who}`;

@@ -534,7 +534,9 @@ def test_the_bundled_config_describes_the_sandbox_exactly_as_before():
 
     assert sandbox.CREDENTIALS == {"orders-db": ("postgres", ("orders_a", "orders_b")),
                                    "orders-cache": ("valkey", ("orders_cache_a", "orders_cache_b")),
-                                   "payments-key": ("payments", ("payments_a", "payments_b"))}
+                                   "payments-key": ("payments", ("payments_a", "payments_b")),
+                                   "orders-db-decoy": ("postgres", ("orders_replica_a", "orders_replica_b"))}
+    assert sandbox.INVENTORY["orders-db-decoy"]["tier"] == "decoy" and sandbox.INVENTORY["orders-db-decoy"]["consumers"] == []
     assert sandbox.INVENTORY["payments-key"]["consumers"] == ["storefront"]  # worker refunds too, off the record
     assert sandbox.INVENTORY["orders-db"] == {"tier": "app", "owner": "payments-team", "consumers": ["storefront", "worker"],
                                               "mode": "autonomous"}
@@ -744,7 +746,7 @@ def test_api_overview_incident_list_and_status_come_from_the_server(tmp_path, mo
     o = c.get("/v1/overview").json()
     assert o["incidents"] == {"total": 2, "breach": 1, "exposure": 0, "none": 1}
     assert o["time_to_revoke_s"] == {"count": 1, "median": 28, "fastest": 28, "slowest": 28}
-    assert o["keys_revoked"] == 3 and o["policy_blocks"] == 1 and o["model_spend_inr"] == 0.5 and o["waiting"] == 0  # one per credential in the fake store
+    assert o["keys_revoked"] == 4 and o["policy_blocks"] == 1 and o["model_spend_inr"] == 0.5 and o["waiting"] == 0  # one per credential in the fake store
     rows = c.get("/v1/incidents").json()
     assert [(r["id"], r["status"], r["detected_at"]) for r in rows] == [("INC-002", "no_action", 1.0), ("INC-001", "fixed", 1.0)]
     assert [r["id"] for r in c.get("/v1/incidents?severity=breach").json()] == ["INC-001"]
@@ -1290,3 +1292,58 @@ def test_api_audit_records_are_the_live_log_as_written(tmp_path, monkeypatch):
     text = c.get("/v1/audit/records").text
     assert text == (tmp_path / "w.jsonl").read_text()
     assert len(c.get("/v1/audit/records?tail=2").text.splitlines()) == 2
+
+
+# ---------------------------------------------------------------- decoy keys
+def test_a_decoy_is_handled_by_code_alone_the_agent_may_only_read_and_report():
+    pol = policy()
+    pol.inventory = {**pol.inventory, "orders-db-decoy": {"tier": "decoy", "owner": "security-team", "consumers": [],
+                                                          "mode": "autonomous"}}
+    for tool, args in (("prepare_rotation", {"evidence_id": "ev_1"}), ("revoke", {}), ("roll_consumer", {"consumer": "worker"})):
+        assert pol.check(tool, {"credential": "orders-db-decoy", **args}).rule == "tier.decoy_code_only"
+    assert pol.check("access_log", {"credential": "orders-db-decoy"}).verdict == "allow"
+    assert pol.check("notify_owner", {"credential": "orders-db-decoy", "message": "intruder cut off"}).verdict == "allow"
+    assert pol.check("file_incident", {"credential": "orders-db-decoy", "title": "t", "summary": "s"}).verdict == "allow"
+
+
+def test_any_login_with_the_live_bait_trips_it_but_a_disabled_one_never_trips_twice(monkeypatch):
+    from halflife import decoys
+
+    monkeypatch.setattr(decoys, "names", lambda: ["orders-db-decoy"])
+    versions = {1: {"identity": "orders_replica_a", "password": "p1"}}
+    store = type("S", (), {"read": lambda self, c, v=None: versions[v or max(versions)],
+                           "current_version": lambda self, c: max(versions)})()
+    lines = ["2026-11-29T17:15:25.120Z [41] u=orders_replica_a h=172.19.0.1 a=worker LOG:  connection authorized: user=orders_replica_a",
+             "2026-11-29T17:15:25.300Z [41] u=orders_replica_a h=172.19.0.1 a=worker ERROR:  permission denied for table orders",
+             "2026-11-29T17:15:24.000Z [40] u=orders_a h=172.19.0.5 a=storefront LOG:  connection authorized: user=orders_a"]
+    [hit] = decoys.tripped(lines, store)
+    assert (hit["credential"], hit["version"], hit["addrs"]) == ("orders-db-decoy", 1, ["172.19.0.1"])
+    assert decoys.tripped(lines[2:], store) == []  # the services' own logins are not the bait
+    versions[1]["revoked"] = True
+    versions[2] = {"identity": "orders_replica_b", "password": "p2"}  # fresh bait planted
+    assert decoys.tripped(lines, store) == []  # the intruder retrying the disabled key is not a new alarm
+
+
+def test_a_decoy_alarm_becomes_a_breach_cut_off_by_code_in_the_incident():
+    from halflife import incidents
+
+    alarm = {"kind": "decoy_alarm", "key": "orders-db-decoy@v1", "clients": ["external-1"], "seconds_to_cut": 4,
+             "cut_at": 104.0, "proved_dead": True, "fresh_key": "orders-db-decoy@v2", "evidence_id": "ev_1"}
+    events = [{"type": "trigger", "ts": 110.0, "data": {"source_id": "decoy-1", "message": "Decoy alarm decoy-1: ..."}},
+              {"type": "tool.done", "ts": 111.0, "data": {"tool": "read_source", "result": {"scanner_findings": [alarm]}}},
+              {"type": "tool.done", "ts": 112.0, "data": {"tool": "access_log", "result": {"clients": [
+                  {"client": "external-1", "known_service": False, "sessions": 3, "statements": {"SELECT orders": 3},
+                   "failed_logins": 2}]}}}]
+    f = incidents.project(events)
+    assert (f["severity"], f["credential"], f["time_to_revoke_s"], f["proved_dead"], f["new_key"]) == \
+        ("breach", "orders-db-decoy", 4, True, "orders-db-decoy@v2")
+    assert any("disabled by code 4 s after the first login" in t["what"] for t in f["timeline"])
+
+
+def test_alarm_evidence_names_the_key_that_tripped_and_looks_back_to_when_it_was_planted():
+    from halflife.scanner import Scanner
+
+    store = type("S", (), {"current_version": lambda self, c: 2})()  # fresh bait is already v2
+    sc = Scanner(store, b"k" * 32, ["orders-db-decoy"])
+    ev = sc.mint("orders-db-decoy", "decoy-1", version=1, exposed_at=50.0)
+    assert (ev.version, ev.exposed_at, sc.valid(ev.id) is ev) == (1, 50.0, True)

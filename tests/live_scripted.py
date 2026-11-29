@@ -307,6 +307,66 @@ async def main():
     check("a key a person pasted in a ticket gets no code fix", r.get("proposed") is False, r)
     r = await eng9.call("propose_fix", {"source_id": "no-such-source", "reason": "x"})
     check("no fix without a proven leak (policy)", r.get("blocked") == "fix.needs_evidence", r)
+
+    print("11. Rotate now: an order gets its own signed evidence, and the key is rotated with no incident")
+    from halflife import orders
+    sid12 = orders.write("orders-cache", "operator")
+    ev12 = eng9.scanner.mint("orders-cache", sid12)
+    src12 = await eng9.call("read_source", {"source_id": sid12, "reason": "inspect the order"})
+    check("the order reads as an order, not a leak", [f["kind"] for f in src12["scanner_findings"]] == ["rotation_order"], src12)
+    await eng9.call("prepare_rotation", {"credential": "orders-cache", "evidence_id": ev12.id, "reason": "ordered"})
+    for svc in ("storefront", "worker"):
+        await eng9.call("roll_consumer", {"credential": "orders-cache", "consumer": svc, "reason": "move"})
+    r = await eng9.call("revoke", {"credential": "orders-cache", "reason": "every service moved"})
+    check("ordered rotation: old key revoked and proven dead", r.get("revoked") is True and r.get("proved_dead") is True, r)
+    check("ordered rotation: nothing left open, nothing to scrub", eng9.open_items(sid12) == [], eng9.open_items(sid12))
+    orders.close(sid12)
+    r = await eng9.call("prepare_rotation", {"credential": "orders-cache", "evidence_id": eng9.scanner.mint("orders-cache", sid12).id,
+                                             "reason": "the same order raised again"})
+    check("the same order raised again cites the revoked key and is refused: never two rotations",
+          r.get("blocked") == "evidence.stale_version", r)
+
+    print("12. decoy keys: a login with the planted bait is cut off by code; the agent may only investigate")
+    import time as _t
+
+    from halflife import decoys
+    from halflife.fixes import REPO
+    bait = (REPO / decoys.BAIT).read_text()
+    v1 = store9.read("orders-db-decoy")
+    check("the bait is committed in the company repository, and no service uses it",
+          f"{v1['identity']}:{v1['password']}@" in bait and "orders-db-decoy" not in json.dumps(sandbox.SERVICE_USES))
+    since = _t.time() - 2
+    thief = asyncio.create_task(chaos.intruder(REPO / decoys.BAIT, 1))
+    sid13 = await decoys.wait(eng9, since, timeout=30)
+    alarm = decoys.read(sid13) if sid13 else {}
+    check("the trip is caught from the database log and answered by code within seconds",
+          bool(sid13) and alarm.get("seconds_to_cut", 99) <= 10 and alarm.get("clients") == ["external-1"], alarm)
+    check("the tripped login is refused now (proven), and its sessions are gone",
+          alarm.get("proved_dead") is True and not await eng9.drivers["postgres"].clients([v1["identity"]]))
+    v2 = store9.read("orders-db-decoy")
+    check("fresh bait: the other login with a new password, committed where the old one was",
+          v2["identity"] != v1["identity"] and f"{v2['identity']}:{v2['password']}@" in (REPO / decoys.BAIT).read_text())
+    await asyncio.sleep(4)  # the intruder keeps trying the dead bait
+    src13 = await eng9.call("read_source", {"source_id": sid13, "reason": "the alarm"})
+    check("the alarm reads as a decoy alarm with the cut already done",
+          [f["kind"] for f in src13["scanner_findings"]] == ["decoy_alarm"], src13)
+    r = await eng9.call("prepare_rotation", {"credential": "orders-db-decoy", "evidence_id": src13["scanner_findings"][0]["evidence_id"],
+                                             "reason": "rotate the decoy"})
+    check("the policy refuses any change to a decoy", r.get("blocked") == "tier.decoy_code_only", r)
+    al = await eng9.call("access_log", {"credential": "orders-db-decoy", "reason": "what did they run"})
+    out13 = [c for c in al.get("clients", []) if c["client"].startswith("external-")]
+    check("the access log shows what the intruder ran and its refused logins after the cut",
+          bool(out13) and out13[0]["sessions"] >= 1 and sum(out13[0]["statements"].values()) >= 1
+          and out13[0]["failed_logins"] >= 1, al)
+    inc13 = await eng9.call("file_incident", {"title": "decoy key used", "summary": "scripted", "reason": "x"})
+    check("severity computed by code: breach", inc13.get("severity") == "breach", inc13)
+    check("no second alarm for the intruder retrying the disabled bait",
+          await decoys.sweep(eng9, since) == [])
+    since2 = _t.time() - 1
+    works = await eng9.drivers["postgres"].can_login(v2["identity"], v2["password"])
+    check("the fresh bait works, and it is armed: a login with it is the next alarm",
+          works and bool(await decoys.wait(eng9, since2, timeout=15)))
+    thief.cancel()
     await eng9.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))

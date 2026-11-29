@@ -45,6 +45,14 @@ tier = "app"
 owner = "billing-team"
 consumers_on_record = ["storefront"]  # worker issues refunds with it too; the inventory never heard of that
 
+# A decoy: a real login that nothing legitimate uses, planted as a forgotten settings backup in the repository.
+# Any login with it is an intruder: code disables it at once and plants fresh bait; the agent only investigates.
+[credentials.orders-db-decoy]
+engine = "postgres"
+identities = ["orders_replica_a", "orders_replica_b"]
+tier = "decoy"
+owner = "security-team"
+
 # Never rotated by Halflife: anything of this tier is escalated to a human.
 [credentials.postgres-superuser]
 tier = "superuser"
