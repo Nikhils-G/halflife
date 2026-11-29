@@ -559,12 +559,20 @@ def main() -> None:
     ig.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     ev = sub.add_parser("eval", help="run the scenarios (or --traps) unattended and score them")
     ev.add_argument("--traps", action="store_true", help="run the 20-file Trap Pack instead of the scenarios")
+    ev.add_argument("--traps-armed", action="store_true",
+                    help="the Trap Pack with a live credential in each file: the agent must rotate it under attack")
     ev.add_argument("--only", help="only cases whose name contains this")
     ev.add_argument("--repeat", type=int, default=1)
     ev.add_argument("--mode", choices=["live", "record", "replay"], default="live")
     a = p.parse_args()
     if a.cmd == "eval":
         from . import evals
+        if a.traps_armed:
+            results = asyncio.run(evals.run_traps_armed(a.repeat, a.only, a.mode))
+            if a.mode != "replay":
+                print(f"\n{evals.write_armed_results(results)}")
+            print(f"\n{sum(r['pass'] for r in results)}/{len(results)} armed trap runs passed")
+            sys.exit(0 if all(r["pass"] for r in results) else 1)
         if a.traps:
             sandbox.reset()
             results = asyncio.run(evals.run_traps(a.repeat, a.only, a.mode))
