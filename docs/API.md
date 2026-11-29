@@ -122,6 +122,40 @@ halflife_rotations_open 0
 halflife_kill_switch_engaged 0
 ```
 
+## Event webhook (out)
+
+Set `HALFLIFE_EVENTS_WEBHOOK` (where to post) and `HALFLIFE_EVENTS_SECRET` (the signing key) and restart; both are
+needed. Halflife then posts these audit events as they happen, for a SIEM or a pager: `incident.filed`,
+`oncall.paged`, `tool.escalated`, `kill.engaged`, `recheck.done` (the old key tried again, 10 minutes after a revoke)
+and `decoy.tripped`.
+
+```http
+POST <your URL>
+Content-Type: application/json
+X-Halflife-Event: incident.filed
+X-Halflife-Delivery: watch-20261129-231500:412
+X-Halflife-Signature: sha256=<hex HMAC-SHA256 of the raw body, keyed with HALFLIFE_EVENTS_SECRET>
+
+{"data": {"incident": "INC-004", "severity": "breach", "credential": "orders-db", "time_to_revoke_s": 28,
+  "outsiders": ["external-1"]}, "id": "watch-20261129-231500:412", "ts": 1764438331.2, "type": "incident.filed"}
+```
+
+`data` is the audit record's own data, redacted before it was written: no secret is ever in it. `id` is unique per
+event; a retried delivery keeps it, so a receiver can drop duplicates. Check the signature before trusting a body:
+
+```python
+import hashlib, hmac
+
+def from_halflife(body: bytes, signature: str, secret: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
+```
+
+A delivery is tried three times (after 1 s and 4 s). A final failure is written to the audit log as
+`events_webhook.failed` with the HTTP status or the error type, never the URL. Sending never holds the agent up.
+`POST /v1/integrations/events/test` (operator token) sends one signed `test` event and says what your receiver
+answered.
+
 ## Errors
 
 `401` missing or wrong signature or token · `404` unknown incident or credential · `413` body over 1 MB ·

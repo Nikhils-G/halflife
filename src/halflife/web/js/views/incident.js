@@ -68,6 +68,14 @@ export function incident(ctx, param) {
               proof('Old key revoked', d.revoked_at ? `At ${clock(d.revoked_at)}` : d.escalated ? 'Held: waiting for a human' : real ? 'Not yet' : 'Not needed', d.revoked_at ? 'yes' : 'no'),
               proof('Proven dead', d.proved_dead === true ? 'A login with the old key was tried and refused' : d.proved_dead === false ? 'A login with the old key STILL WORKS' : 'Not checked',
                 d.proved_dead === true ? 'yes' : d.proved_dead === false ? 'fail' : 'no'),
+              ...(d.rechecks || []).map((r) => {
+                const fine = r.still_dead === true && r.services_ok;
+                return proof(fine ? 'Still dead' : 'Re-check failed', `Re-checked at ${clock(r.at)}, ${r.minutes_after_revoke ?? '–'} min after the revoke: `
+                  + (fine ? 'still refused, and every service is healthy on the new key'
+                    : r.still_dead === false ? 'a login with the old key WORKS AGAIN. On-call was paged'
+                      : r.still_dead == null ? 'the old key could not be tried. On-call was paged'
+                        : 'a service is not healthy on the new key. On-call was paged'), fine ? 'yes' : 'fail');
+              }),
               proof('Leak scrubbed', d.scrubbed?.length ? list(d.scrubbed) : 'Not at filing time', d.scrubbed?.length ? 'yes' : 'no'))),
 
           h('section', { class: 'section', 'aria-labelledby': 'h-used' },

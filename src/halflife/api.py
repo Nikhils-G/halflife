@@ -25,7 +25,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import sandbox
+from . import sandbox, webhooks
 from .events import RUNS, verify
 from .incidents import RUN_END, scorecard
 from .incidents import report as incident_report_md
@@ -225,6 +225,14 @@ class Integrations(BaseModel):
     chat_alerts: bool = Field(description="A Slack or Discord webhook is configured.", examples=[True])
     github_actions: str | None = Field(None, description="The repository whose Actions logs are watched.",
                                        examples=["acme/ci-demo"])
+    events_webhook: bool = Field(False, description="Signed event webhooks are set up (HALFLIFE_EVENTS_WEBHOOK and "
+                                                    "HALFLIFE_EVENTS_SECRET). The URL itself is never shown.")
+
+
+class EventTest(BaseModel):
+    delivered: bool = Field(description="The receiver answered with a 2xx status.", examples=[True])
+    status: int | None = Field(None, description="The receiver's HTTP status, when it answered.", examples=[200])
+    detail: str = Field(description="What happened, in words.", examples=["accepted with HTTP 200"])
 
 
 class Session(BaseModel):
@@ -543,10 +551,12 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None, rotate=
                  "report_markdown": "# INC-001: ...",
                  "scorecard": {"human_touches": 0, "actions": 12, "model_decisions": 12, "retries": 0, "fallbacks": 0,
                                "rollbacks": 0, "escalations": 0, "policy_blocks": 0, "seconds_to_revoke": 28,
-                               "cost_inr": 0.7136}}}}}})
+                               "cost_inr": 0.7136},
+                 "rechecks": [{"at": 1764356417.4, "still_dead": True, "services_ok": True, "minutes_after_revoke": 10}]}}}}})
     async def incident(incident_id: str) -> dict:
         """One incident: the facts computed from the audit log (timeline, outsiders and what they ran, proof of
-        death), and the full report as markdown."""
+        death), and the full report as markdown. `rechecks` lists the later proofs: some minutes after the revoke
+        the old key was tried again (`still_dead`) and every service asked (`services_ok`)."""
         path = SANDBOX / "tracker" / f"{incident_id}.json"
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
@@ -847,7 +857,27 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None, rotate=
         auth = " or ".join(n for n, on in (("token", token), ("signature", secret)) if on)
         return {"public": public, "findings_auth": auth or ("locked" if public else "open"),
                 "chat_alerts": bool(os.environ.get("HALFLIFE_NOTIFY_WEBHOOK")),
-                "github_actions": os.environ.get("HALFLIFE_GITHUB_REPO") if os.environ.get("HALFLIFE_GITHUB_TOKEN") else None}
+                "github_actions": os.environ.get("HALFLIFE_GITHUB_REPO") if os.environ.get("HALFLIFE_GITHUB_TOKEN") else None,
+                "events_webhook": webhooks.configured()}
+
+    @api.post("/integrations/events/test", response_model=EventTest, tags=["Operations"], summary="Send a test event",
+              openapi_extra={"security": BEARER},
+              responses={**ERRORS, 403: {"description": "Not on the public demo"},
+                         409: {"description": "No event webhook is set up"}})
+    async def test_event(request: Request) -> dict:
+        """Post one signed `test` event to the event webhook now, once, and say what the receiver answered. Nothing
+        else happens. Needs the operator token; the public demo refuses it."""
+        if public:
+            raise HTTPException(403, "the public demo sends no test events")
+        _authorize(request, b"", public, token_only=True)
+        if not webhooks.configured():
+            raise HTTPException(409, "no event webhook is set up: set HALFLIFE_EVENTS_WEBHOOK and HALFLIFE_EVENTS_SECRET, "
+                                     "then restart Halflife")
+        ts = round(time.time(), 3)
+        body = json.dumps({"id": f"test:{ts}", "type": "test", "ts": ts,
+                           "data": {"message": "A test event from Halflife. Nothing happened."}}, sort_keys=True).encode()
+        delivered, status, detail = await webhooks.deliver(http, body, "test", f"test:{ts}", tries=1)
+        return {"delivered": delivered, "status": status, "detail": detail}
 
     @ops.get("/healthz", response_model=Health, tags=["Operations"], summary="Liveness")
     async def healthz() -> dict:

@@ -199,6 +199,12 @@ def report(d: dict, events: list[dict]) -> str:
              f"- Services moved to it, each health-checked: {', '.join(d.get('moved') or []) or 'none'}",
              f"- Old key revoked: {when(d.get('revoked_at'))}",
              f"- Proven dead (a login with the old key refused): {yes(d.get('proved_dead'))}",
+             *[f"- Re-checked {when(r['at'])}, {r.get('minutes_after_revoke')} min after the revoke: "
+               + {True: "the old key is still refused", False: "the old key WORKS AGAIN",
+                  None: "the old key could not be tried"}[r.get("still_dead")]
+               + ("; every service healthy on the new key" if r.get("services_ok") else "; a service is NOT healthy on the "
+                  "new key") + ("" if r.get("still_dead") is True and r.get("services_ok") else " (on-call paged)")
+               for r in d.get("rechecks") or []],
              f"- Leaking source scrubbed: {', '.join(d.get('scrubbed') or []) or 'no'}",
              f"- Outside clients that used the key: {', '.join(facts['outsiders']) or 'none, only our own services'}",
              "", "## Policy decisions that refused or redirected an action", ""]

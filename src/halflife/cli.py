@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, github, incidents, ledger, orders, sandbox
+from . import chaos, github, incidents, ledger, orders, recheck, sandbox, webhooks
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -164,6 +164,7 @@ async def demo(mode: str, wait: bool, stop_after: float | None, kill_demo: bool 
 
     sandbox.reset()
     rt = Runtime(f"demo-{time.strftime('%Y%m%d-%H%M%S')}")
+    rt.background += [t for t in [webhooks.start(rt.log, rt.engine.http)] if t]  # signed events out, when configured
     server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}), host="127.0.0.1", port=MONITOR_PORT,
                                            log_level="warning"))
     serving = asyncio.create_task(server.serve())
@@ -308,6 +309,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     from .monitor import create_app
 
     rt = Runtime(f"watch-{time.strftime('%Y%m%d-%H%M%S')}")
+    rt.background += [t for t in [webhooks.start(rt.log, rt.engine.http)] if t]  # signed events out, when configured
     busy = {"handling": False, "at": 0.0}  # public demo: one incident at a time
 
     budget = DailyBudget(float(os.environ.get("HALFLIFE_DAILY_BUDGET_INR") or 0))
@@ -359,6 +361,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     stamp = lambda paths: {p: p.stat().st_mtime for p in paths}  # noqa: E731
     state_path = SANDBOX / "state" / "watch.json"
     order_times: dict[str, float] = {}  # when the schedule last ordered each credential (no duplicates)
+    rechecks: list[dict] = []  # old keys to try again some minutes after their revoke (recheck.py)
     if state_path.exists():  # a restart: carry on where the last process stopped
         saved = json.loads(state_path.read_text())
         seen = {Path(k): v for k, v in saved["seen"].items()}  # anything newer arrived while we were down
@@ -369,6 +372,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         rt.engine.policy.approved = set(saved.get("approved", []))
         gh_seen = set(saved.get("github_runs", []))
         order_times = saved.get("order_times", {})
+        rechecks = saved.get("rechecks", [])
         budget = DailyBudget(budget.cap, saved.get("budget"))  # a restart does not reset the day's spend
         restored = 0
         for d in saved["evidence"]:  # evidence read back from disk is trusted only if its signature checks
@@ -396,7 +400,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
                                    "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
                                    "escalated": sorted(rt.engine.policy.escalated), "github_runs": sorted(gh_seen),
-                                   "order_times": order_times,
+                                   "order_times": order_times, "rechecks": rechecks,
                                    "approved": sorted(rt.engine.policy.approved),
                                    "evidence": [asdict(e) for e in rt.scanner.evidence.values()],
                                    "budget": budget.state()}))
@@ -407,10 +411,12 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     recovered = await rt.engine.recover()  # rotations left half-done are rebuilt from the servers, then resumed
     ledger.start(RUNS)  # the first start opens the since-launch ledger and reads back older watcher logs
 
-    def record(first: int, visitor: bool, order: dict | None = None) -> None:
-        """Every incident this run filed goes into the since-launch ledger, with the records that show how."""
+    def last_run(first: int) -> list[dict]:
         records = [r for r in map(json.loads, rt.log.path.read_text().splitlines()) if r["seq"] >= first - 1]
-        run = incidents.runs(records)[-1] if records else []
+        return incidents.runs(records)[-1] if records else []
+
+    def record(run: list[dict], visitor: bool, order: dict | None = None) -> None:
+        """Every incident this run filed goes into the since-launch ledger, with the records that show how."""
         if order:  # a rotation nobody had to report: the ledger keeps it as a rotation, not an incident
             ledger.add_rotation(order, run)
             return
@@ -438,8 +444,10 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             await rt.engine._page_human(f"Halflife failed while handling {source_id or 'a resume'}: "
                                         f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
         budget.add(llm.cost_inr)
+        run = last_run(first)
+        rechecks.extend(recheck.planned(run))  # every key it revoked is tried again later
         try:
-            record(first, visitor, order)
+            record(run, visitor, order)
             if order:
                 orders.close(source_id)
         except Exception as e:  # the ledger records the work; it is never a reason to stop doing it
@@ -469,6 +477,12 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         gh_polled, schedule_checked = 0.0, 0.0
         from .config import TIER_ROTATE_DAYS
         while not rt.kill.killed:
+            for item in [r for r in rechecks if r["due"] <= time.time()]:  # no model in them, so no budget holds them
+                rechecks.remove(item)
+                try:
+                    await recheck.run(rt.engine, item)
+                except Exception as e:  # a second proof that fails to run is logged, never fatal to the watch
+                    rt.log.emit("recheck.error", key=item.get("key"), error=f"{type(e).__name__}: {e}"[:200])
             if budget.used_up():  # nothing new runs today; items stay unhandled, not dropped, until the day changes
                 if not budget.noted:
                     budget.noted = True
