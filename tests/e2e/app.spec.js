@@ -13,12 +13,13 @@ const events = readFileSync(new URL('../../traces/demo-full-story.jsonl', import
  * @param {import('@playwright/test').Page} page @param {Record<string, any>} [over]
  */
 async function mock(page, over = {}) {
-  await page.route(/^http:\/\/127\.0\.0\.1:8811\/(v1\/|stream|leak)/, async (route) => {
+  await page.route(/^http:\/\/127\.0\.0\.1:8811\/(v1\/|stream|leak|healthz)/, async (route) => {
     const url = new URL(route.request().url());
     const hit = over[`${route.request().method()} ${url.pathname}`] ?? over[url.pathname];
     if (typeof hit === 'function') return hit(route, url);
     if (hit !== undefined) return route.fulfill({ json: hit });
     if (url.pathname === '/v1/events') return route.fulfill({ json: events });
+    if (url.pathname === '/healthz') return route.fulfill({ json: { ok: true, killed: false } });
     if (url.pathname === '/v1/incidents') {
       const severity = url.searchParams.get('severity');
       return route.fulfill({ json: fixtures['/v1/incidents'].filter((/** @type {any} */ i) => !severity || i.severity === severity) });
@@ -59,6 +60,22 @@ for (const width of [1280, 320]) {
     expect(seen).toEqual([]);
   });
 }
+
+test('no button drops a person onto raw machine output', async ({ page }) => {
+  await mock(page);
+  for (const hash of ['#/', '#/activity', '#/incidents', '#/incidents/INC-001', '#/keys', '#/safety', '#/connect']) {
+    await page.goto('/?snapshot' + hash);
+    await expect(page.locator('#main').locator('.section, .row').first()).toBeVisible();
+    await page.waitForTimeout(300);
+    // a link either stays in the app, goes to a page for people (the API reference), or is a download
+    for (const link of await page.locator('a[href]:not([href^="#"])').all()) {
+      const href = await link.getAttribute('href');
+      expect(href === '/docs' || (await link.getAttribute('download')) !== null, `${hash}: ${href} opens raw output`).toBe(true);
+    }
+  }
+  await page.goto('/?snapshot#/connect');
+  await expect(page.getByText('Healthy, checked every 10 s')).toBeVisible();
+});
 
 test('an unknown address says so and offers a way back', async ({ page }) => {
   await mock(page);
@@ -171,7 +188,10 @@ test('keyboard only: skip link, navigation, a row to its incident, an action to 
   const action = page.locator('button.feedrow').first();
   await action.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog')).toContainText('Each record hashes the one before it');
+  const panel = page.getByRole('dialog');
+  await expect(panel).toContainText('Each record hashes the one before it');
+  await expect(panel.getByRole('heading', { name: 'What came back' })).toBeVisible(); // fields a person reads
+  await expect(panel.locator('pre')).toHaveCount(0); // not a JSON dump
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
   await expect(action).toBeFocused();

@@ -213,7 +213,10 @@ dialog.drawer { margin: 0 0 0 auto; width: min(540px, 100vw); max-width: none; h
 .drawer header { display: flex; align-items: flex-start; gap: var(--s3); } .drawer header h2 { flex: 1; overflow-wrap: anywhere; }
 .kvlist { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--s2) var(--s3); margin: var(--s4) 0; }
 .kvlist dt { color: var(--text-3); font-size: var(--fs-sm); } .kvlist dd { margin: 0; overflow-wrap: anywhere; }
-.drawer .hint { display: block; margin-top: var(--s3); }
+.drawer h3 { margin: var(--s5) 0 var(--s2); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.drawer .kvlist { margin: var(--s3) 0; }
+.plainlist { margin: 0; padding-left: 1.1em; } .plainlist li + li { margin-top: 2px; }
+.drawerfoot { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) { .spin, .skel { animation: none; } * { transition: none !important; } }
 @media (pointer: coarse) { .btn, #rail a, .iconbtn { min-height: 44px; } .iconbtn { min-width: 44px; } .row { min-height: 44px; } }

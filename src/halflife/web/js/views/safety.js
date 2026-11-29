@@ -44,7 +44,7 @@ export function safety(ctx) {
       render: (a) => h('div', { class: 'row control' }, h('span', { class: 'name', text: 'Audit trail' }),
         h('span', null, a.ok ? status('good', 'check', 'Chain intact') : status('critical', 'x', 'Chain broken'),
           h('span', { class: 'why', text: `${plural(a.records, 'record')} in run ${a.run}: every call, reason, verdict and result, each hashing the one before it. ${a.detail}.` })),
-        h('a', { class: 'btn', href: '/v1/events?limit=1000', target: '_blank', rel: 'noopener' }, icon('ext'), 'Open records')),
+        h('a', { class: 'btn', href: '/v1/events?limit=1000', download: `halflife-audit-${a.run}.json` }, icon('download'), 'Download records')),
     }),
     bind(rules, policy, {
       what: 'the rules',

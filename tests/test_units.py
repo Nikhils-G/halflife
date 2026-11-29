@@ -257,6 +257,10 @@ def test_incident_facts_come_from_the_audit_log():
     assert o["claims_to_be"] == "worker" and o["cut_by_revoke"] is True
     assert "storefront" not in f["outsiders"]  # our own services are never outsiders
     assert project(events[:2] + events[3:5])["severity"] == "exposure"  # no outside client seen
+    alert = {"source_id": "ci-4471", "message": "Scanner alert: source ci-4471 contains a live managed credential "
+                                                "(evidence ev_1, key ⟦orders-db@v1⟧). Respond."}
+    first = project([{"seq": 1, "ts": 1.0, "type": "trigger", "data": alert}])["timeline"][0]["what"]
+    assert first == "alert: orders-db@v1 found live in ci-4471"  # a sentence for people, not the model's prompt
 
 
 def test_current_run_keeps_the_alert_that_started_it(tmp_path):

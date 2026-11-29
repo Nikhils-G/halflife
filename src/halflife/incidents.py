@@ -2,6 +2,7 @@
 key, time to revoke) are computed here from events; the model only writes the narrative around them.
 """
 import json
+import re
 import time
 from pathlib import Path
 
@@ -34,6 +35,17 @@ def merge_access(facts: dict, clients: list[dict]) -> None:
             o["failed_logins_after_revoke"] = max(o["failed_logins_after_revoke"], c.get("failed_logins", 0))
 
 
+def _alert(d: dict) -> str:
+    """The alert as a person would say it. The trigger's message is written for the model ("key ⟦x⟧ ... Respond.")."""
+    msg, source = d.get("message", ""), d.get("source_id") or "an item"
+    key = re.search(r"⟦([^⟧]+)⟧", msg)
+    if msg.startswith("Scanner alert") and key:
+        return f"alert: {key.group(1)} found live in {source}"
+    if msg.startswith("New item"):
+        return f"new item {source} to check"
+    return "alert: " + re.sub(r"⟦([^⟧]+)⟧", r"\1", msg)[:140]
+
+
 def project(events: list[dict]) -> dict:
     facts: dict = {"detected_at": None, "source": None, "credential": None, "leaked_key": None,
                    "revoked_at": None, "proved_dead": None, "time_to_revoke_s": None, "escalated": False,
@@ -46,7 +58,7 @@ def project(events: list[dict]) -> dict:
         kind, d, ts = e["type"], e["data"], e["ts"]
         if kind == "trigger" and facts["detected_at"] is None:
             facts["detected_at"], facts["source"] = ts, d.get("source_id")
-            note(ts, "alert: " + d.get("message", "")[:140])
+            note(ts, _alert(d))
         elif kind == "tool.blocked":
             note(ts, f"policy blocked {d['tool']} ({d['rule']})")
         elif kind == "kill.engaged":

@@ -99,7 +99,7 @@ export function incident(ctx, id) {
         h('a', { class: 'btn', href: `/v1/incidents/${incidentId}/trace`, download: `${incidentId}.jsonl` }, icon('download'), 'Download records')),
     }) });
     return h('section', { class: 'section', 'aria-labelledby': 'h-audit' },
-      h('header', null, h('h2', { id: 'h-audit', text: 'Audit trail' }), h('a', { class: 'aside', href: `/v1/incidents/${incidentId}`, target: '_blank', rel: 'noopener', text: 'Raw JSON' })), line);
+      h('header', null, h('h2', { id: 'h-audit', text: 'Audit trail' }), h('span', { class: 'aside', text: 'the records this page was built from' })), line);
   }
 
   return {

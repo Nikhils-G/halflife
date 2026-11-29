@@ -1,7 +1,7 @@
 // Activity: what the agent is doing and why, one line per action, grouped by the alert that started it.
 // Read straight from the audit stream, so the screen and the record cannot disagree.
 
-import { h, icon, replace } from '../dom.js';
+import { announce, h, icon, replace } from '../dom.js';
 import { clock, plural, when } from '../format.js';
 import { STEPS } from '../store.js';
 import { openDrawer } from '../components/drawer.js';
@@ -17,16 +17,44 @@ function sync(parent, nodes) {
   while (parent.children.length > nodes.length) parent.lastElementChild?.remove();
 }
 
+/** proved_dead → Proved dead @param {string} k */
+const words = (k) => k.charAt(0).toUpperCase() + k.slice(1).replaceAll('_', ' ');
+/** One value as a person reads it. @param {unknown} v @returns {string} */
+const plain = (v) => (v === true ? 'yes' : v === false ? 'no' : v == null || v === '' ? '–'
+  : Array.isArray(v) ? (v.length ? v.map(plain).join(', ') : 'none')
+    : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${words(k).toLowerCase()}: ${plain(x)}`).join(' · ')
+      : String(v));
+/** A record's fields, one per line; a list of records gets one line per item. @param {unknown} data */
+function fields(data) {
+  if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+    return Array.isArray(data) ? h('ul', { class: 'plainlist' }, ...data.map((x) => h('li', { text: plain(x) }))) : h('p', { text: plain(data) });
+  }
+  return h('dl', { class: 'kvlist' }, ...Object.entries(data).filter(([k]) => k !== 'reason').flatMap(([k, v]) => [
+    h('dt', { text: words(k) }),
+    Array.isArray(v) && v.some((x) => x && typeof x === 'object')
+      ? h('dd', null, h('ul', { class: 'plainlist' }, ...v.map((x) => h('li', { text: plain(x) }))))
+      : h('dd', { text: plain(v) })]));
+}
+
 /** @param {Row} r */
 function showDetails(r) {
+  const d = /** @type {any} */ (r.detail);
+  const tool = d && typeof d === 'object' && !Array.isArray(d) && d.tool;
+  const copy = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn', type: 'button' }, icon('copy'), 'Copy as JSON'));
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(d, null, 2)); announce('Copied'); copy.lastChild?.replaceWith('Copied'); }
+    catch { announce('Could not copy here.'); }
+  });
   openDrawer(r.text,
     h('dl', { class: 'kvlist' },
       h('dt', { text: 'When' }), h('dd', { text: new Date(r.ts * 1000).toLocaleString() }),
-      r.why && h('dt', { text: 'Reason given' }), r.why && h('dd', { text: r.why }),
+      r.why && h('dt', { text: 'Why' }), r.why && h('dd', { text: r.why }),
       r.tags.length > 0 && h('dt', { text: 'Policy' }), r.tags.length > 0 && h('dd', { text: r.tags.join(', ') }),
-      h('dt', { text: 'Record' }), h('dd', { class: 'mono', text: r.key })),
-    h('pre', { class: 'code', tabIndex: 0, 'aria-label': 'The audit record', text: JSON.stringify(r.detail, null, 2) }),
-    h('p', { class: 'hint', text: 'Secret values were redacted before this record was written. Each record hashes the one before it.' }));
+      tool && h('dt', { text: 'Step' }), tool && h('dd', { class: 'mono', text: tool })),
+    ...(tool ? [h('h3', { text: 'What it asked for' }), fields(d.args || {}), h('h3', { text: 'What came back' }), fields(d.result ?? '–')]
+      : [h('h3', { text: 'Details' }), fields(d)]),
+    h('div', { class: 'form-actions drawerfoot' }, copy,
+      h('span', { class: 'hint', text: `Record ${r.key}. Secret values were redacted before it was written. Each record hashes the one before it.` })));
 }
 
 /** @param {Row} r */

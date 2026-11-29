@@ -23,7 +23,15 @@ const integration = (name, state, about, ...more) => h('li', { class: 'integrati
 /** @param {import('../main.js').Context} ctx */
 export function connect(ctx) {
   const state = resource((s) => api.integrations(s), { every: ctx.snapshot ? 0 : 10000 });
+  const health = resource((s) => api.health(s), { every: ctx.snapshot ? 0 : 10000 });
   const box = h('div');
+  // health is shown here, as a state a person can read; the endpoints themselves are for machines and are given to copy
+  const healthNow = h('span', { role: 'status' });
+  const unsubHealth = health.subscribe((s) => healthNow.replaceChildren(
+    s.status === 'loading' ? status('neutral', 'clock', 'Checking…')
+      : s.status === 'error' || !s.data ? status('warning', 'alert', 'Health check not answering')
+        : s.data.killed ? status('critical', 'stop', 'Stopped: every action is refused')
+          : s.data.ok ? status('good', 'check', 'Healthy, checked every 10 s') : status('critical', 'x', 'Unhealthy')));
   const origin = location.origin;
 
   function tokenField() {
@@ -78,15 +86,16 @@ export function connect(ctx) {
           i.github_actions ? status('good', 'check', `Watching ${i.github_actions}`) : status('neutral', 'minus', 'Not connected'),
           i.github_actions ? 'Finished workflow runs are read for leaked keys; a log that leaked one is deleted after the rotation.'
             : 'Set HALFLIFE_GITHUB_REPO and HALFLIFE_GITHUB_TOKEN and restart. Halflife then reads finished workflow runs and deletes a log that leaked a key.'),
-        integration('API and monitoring',
-          status('good', 'check', 'Built in'),
-          'Everything on these pages comes from the same HTTP API you can call: incidents, keys, the audit trail, answering on-call, Stop. Liveness, Prometheus metrics and every audit event as a live stream are there for your own monitoring.',
-          h('div', { class: 'form-actions' },
-            ...[['/docs', 'book', 'API reference'], ['/healthz', 'activity', 'Health'], ['/metrics', 'list', 'Metrics'], ['/stream', 'ext', 'Event stream']]
-              .map(([href, i, label]) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener' }, icon(i), label))),
+        integration('Your monitoring',
+          healthNow,
+          'Point your own tools at these: an uptime check at the health address, Prometheus at the metrics address, and anything that wants every audit event as it happens at the stream.',
+          command(`curl ${origin}/healthz        # liveness, for an uptime check\ncurl ${origin}/metrics        # Prometheus scrape target: incidents, time to revoke, refusals, spend\ncurl -N ${origin}/stream      # every audit event, live (server-sent events)`)),
+        integration('API',
+          h('a', { class: 'btn', href: '/docs', target: '_blank', rel: 'noopener' }, icon('book'), 'Open the API reference'),
+          'Everything on these pages comes from the same HTTP API you can call: incidents, keys, the audit trail, answering on-call, Stop. The reference has every endpoint with examples and a request console.',
           session.needs_token && tokenField()));
     },
   });
 
-  return { node: h('section', { class: 'section', 'aria-label': 'Integrations' }, box), title: 'Connect', destroy() { unsub(); state.stop(); } };
+  return { node: h('section', { class: 'section', 'aria-label': 'Integrations' }, box), title: 'Connect', destroy() { unsub(); unsubHealth(); state.stop(); health.stop(); } };
 }
