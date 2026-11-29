@@ -4,6 +4,7 @@ GitHub logs cannot be edited, only deleted, so the scrub of a GitHub source dele
 (the local copy is redacted as usual). Off unless HALFLIFE_GITHUB_REPO=owner/name and HALFLIFE_GITHUB_TOKEN are set;
 the token should be fine-grained: Actions read and write, on that one repository.
 """
+import base64
 import io
 import os
 import zipfile
@@ -69,3 +70,51 @@ def leak(database_url: str, workflow: str = "leak.yml") -> str:
                    json={"ref": "main", "inputs": {"database_url": database_url}}, timeout=15)
     r.raise_for_status()
     return f"github:{repo}"
+
+
+FIX_TITLE = "Stop printing the database URL into the build log"
+
+
+async def propose_fix(http: httpx.AsyncClient, run_id: int, label: str) -> dict:
+    """Open a pull request that fixes the workflow whose run leaked a key. The fix itself comes from fixes.workflow_fix
+    (rules in code, never the model). A branch per run; a retry reuses it. Never merges."""
+    from . import fixes
+
+    repo, token = configured()
+    h = _headers(token)
+    run = (await http.get(f"{API}/repos/{repo}/actions/runs/{run_id}", headers=h)).raise_for_status().json()
+    path = run["path"].split("@")[0]
+    found = (await http.get(f"{API}/repos/{repo}/contents/{path}", params={"ref": "main"}, headers=h)).raise_for_status()
+    old = base64.b64decode(found.json()["content"]).decode()
+    new = fixes.workflow_fix(old)
+    if new is None:
+        return {"proposed": False, "reason": f"{path} does not print a credential; nothing to fix in code"}
+    branch = f"halflife/fix-gh-{run_id}"
+    main = (await http.get(f"{API}/repos/{repo}/git/ref/heads/main", headers=h)).raise_for_status().json()
+    made = await http.post(f"{API}/repos/{repo}/git/refs", headers=h,
+                           json={"ref": f"refs/heads/{branch}", "sha": main["object"]["sha"]})
+    if made.status_code != 422:  # 422: the branch exists already (a retry)
+        made.raise_for_status()
+    current = (await http.get(f"{API}/repos/{repo}/contents/{path}", params={"ref": branch}, headers=h)).raise_for_status()
+    if base64.b64decode(current.json()["content"]).decode() != new:
+        (await http.put(f"{API}/repos/{repo}/contents/{path}", headers=h, json={
+            "message": FIX_TITLE, "content": base64.b64encode(new.encode()).decode(), "sha": current.json()["sha"],
+            "branch": branch})).raise_for_status()
+    body = (f"Opened by Halflife, the automated leak responder. Run {run_id} printed a live key ({label}) into its "
+            "build log. That key is already rotated and proven dead, and the run's log is deleted; this change stops "
+            "the next run printing it:\n\n"
+            "- the step prints a placeholder instead of the value;\n"
+            "- the credential comes from the repository secret `DATABASE_URL`. Actions masks secrets in logs; it does "
+            "not mask workflow inputs, and it shows a step's script with inputs already filled in.\n\n"
+            "Review and merge it yourself: Halflife never merges.")
+    pr = await http.post(f"{API}/repos/{repo}/pulls", headers=h,
+                         json={"title": FIX_TITLE, "head": branch, "base": "main", "body": body})
+    if pr.status_code == 422:  # a pull request for this branch is already open
+        open_prs = (await http.get(f"{API}/repos/{repo}/pulls", headers=h,
+                                   params={"head": f"{repo.split('/')[0]}:{branch}", "state": "open"})).json()
+        pr_json = open_prs[0] if open_prs else {}
+    else:
+        pr_json = pr.raise_for_status().json()
+    return {"proposed": True, "where": "github", "branch": branch, "files": [path], "pr": pr_json.get("number"),
+            "pr_url": pr_json.get("html_url"), "diff": fixes.unified(path, old, new), "merged": False,
+            "review": "a human reviews and merges the pull request; Halflife never merges"}

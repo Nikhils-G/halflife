@@ -68,7 +68,7 @@ def _compose(*args: str) -> None:
 def reset() -> dict:
     """Recreate the sandbox from scratch with fresh credentials; returns the rotator passwords."""
     _compose("down", "-v", "--remove-orphans")
-    for d in ("boot", "secrets", "logs", "sources", "state", "inbox", "tracker", "chat", "oncall", "payments"):
+    for d in ("boot", "secrets", "logs", "sources", "state", "inbox", "tracker", "chat", "oncall", "payments", "repo"):
         shutil.rmtree(SANDBOX / d, ignore_errors=True)
         (SANDBOX / d).mkdir(parents=True)
     boot = SANDBOX / "boot"
@@ -89,6 +89,9 @@ def reset() -> dict:
     (boot / "rotators.json").write_text(json.dumps(rotators))
     (boot / "evidence_key").write_text(secrets.token_hex(32))
     _compose("up", "-d", "--wait", "--build", "payments", "storefront", "worker", "cron")
+    from .fixes import ensure_repo  # the company's git repository, where Halflife proposes fixes
+    shutil.rmtree(SANDBOX / "repo", ignore_errors=True)
+    ensure_repo()
     return rotators
 
 

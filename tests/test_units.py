@@ -1077,3 +1077,109 @@ def test_a_breach_with_a_payment_key_carries_the_money_moved():
     incidents.merge_access(facts, [{"client": "external-1", "known_service": False, "sessions": 6,
                                     "statements": {"POST /v1/refunds": 6}, "failed_logins": 2, "refunded": 1240.0}])
     assert incidents.finalise(facts)["severity"] == "breach" and facts["outsiders"]["external-1"]["refunded"] == 1240.0
+
+
+# ---------------------------------------------------------------- prevent recurrence: fixes written by code
+def _repo(tmp_path, monkeypatch):
+    from halflife import fixes
+
+    monkeypatch.setattr(fixes, "REPO", tmp_path / "repo")
+    fixes.ensure_repo()
+    return fixes
+
+
+def test_a_ci_env_dump_gets_a_fix_branch_and_main_is_untouched(tmp_path, monkeypatch):
+    fixes = _repo(tmp_path, monkeypatch)
+    log = "[ci] job: integration-tests\n[ci] env dump (debug=true):\n[ci]   DATABASE_URL=[REDACTED]\n"
+    out = fixes.fix_ci_log("ci-4471", log, "orders-db@v1")
+    assert out["proposed"] and out["branch"] == "halflife/fix-ci-4471-orders-db-v1" and out["merged"] is False
+    assert "-      - name: Debug env dump" in out["diff"] and "-        run: env | sort" in out["diff"]
+    main = (tmp_path / "repo" / ".github/workflows/integration-tests.yml").read_text()
+    assert "Debug env dump" in main  # never merged: main still has the step until a human merges
+    assert fixes.git("branch", "--show-current").strip() == "main"
+    assert fixes.fix_ci_log("ci-9", "[ci] tests passed\n", "orders-db@v2") is None  # a different cause: no guess
+
+
+def test_a_committed_key_is_replaced_only_on_a_tracked_file_and_its_exact_line(tmp_path, monkeypatch):
+    fixes = _repo(tmp_path, monkeypatch)
+    value = "not-a-real-" + "cache-value"
+    commit = fixes.commit_on_main("deploy/worker.env", f"QUEUE=orders\nREDIS_PASSWORD={value}\n", "settings")
+    finding = f"gitleaks finding #1: rule generic-api-key at deploy/worker.env:2 commit {commit[:12]}\n"
+    out = fixes.fix_committed_value("gitleaks-1", finding, value, "orders-cache@v1")
+    assert out["proposed"] and "+REDIS_PASSWORD=  # set at deploy time" in out["diff"] and out["files"] == ["deploy/worker.env"]
+    # the finding is untrusted text: an invented path, a wrong line or another value never gets edited
+    assert fixes.fix_committed_value("g-2", finding.replace("deploy/worker.env", "../../etc/passwd"), value, "x@v1") is None
+    assert fixes.fix_committed_value("g-3", finding.replace(":2 ", ":1 "), value, "x@v1") is None
+    assert fixes.fix_committed_value("g-4", finding, "some-other-value", "x@v1") is None
+
+
+def test_a_workflow_that_prints_an_input_reads_the_secret_instead():
+    from halflife.fixes import workflow_fix
+
+    wf = ('      - name: Show configuration\n        run: echo "Connecting to ${{ inputs.database_url }}"\n'
+          '      - name: Migrate\n        run: ./migrate.sh "${{ inputs.database_url }}"\n'
+          '      - name: Test\n        run: echo "${{ inputs.suite }}" && npm test\n')
+    fixed = workflow_fix(wf)
+    assert "inputs.database_url" not in fixed and 'run: ./migrate.sh "${{ secrets.DATABASE_URL }}"' in fixed
+    assert 'run: echo "Configuration loaded (credentials are never printed)"' in fixed
+    assert 'echo "${{ inputs.suite }}"' in fixed  # not a credential: left alone
+    assert workflow_fix("      - run: npm test\n") is None
+
+
+def test_a_fix_needs_a_proven_leak_and_counts_as_a_write():
+    class Evidenced:
+        def __init__(self):
+            self.evidence = {"ev_1": FakeEvidence("orders-db", 1)}
+            self.evidence["ev_1"].source_id = "ci-4471"
+
+        def valid(self, ev_id):
+            return self.evidence.get(ev_id)
+
+    p = Policy(INVENTORY, Evidenced(), FakeStore(), KillSwitch(), redact)
+    assert p.check("propose_fix", {"source_id": "ci-4471"}).verdict == "allow"
+    assert p.check("propose_fix", {"source_id": "ticket-208"}).rule == "fix.needs_evidence"
+    inv = {**INVENTORY, "orders-db": {"tier": "app", "mode": "plan"}}
+    assert Policy(inv, Evidenced(), FakeStore(), KillSwitch(), redact).check(
+        "propose_fix", {"source_id": "ci-4471"}).rule == "mode.plan"
+
+
+def test_github_fix_opens_one_pull_request_and_never_merges(monkeypatch):
+    import base64
+
+    import httpx
+
+    from halflife import github
+
+    monkeypatch.setenv("HALFLIFE_GITHUB_REPO", "demo/ci")
+    monkeypatch.setenv("HALFLIFE_GITHUB_TOKEN", "t")
+    workflow = 'steps:\n  - name: Show configuration\n    run: echo "Connecting to ${{ inputs.database_url }}"\n'
+    files, calls = {"main": workflow}, []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        path = request.url.path
+        if path.endswith("/actions/runs/77"):
+            return httpx.Response(200, json={"path": ".github/workflows/leak.yml@refs/heads/main"})
+        if "/contents/" in path and request.method == "GET":
+            ref = request.url.params["ref"]
+            return httpx.Response(200, json={"content": base64.b64encode(files.get(ref, files["main"]).encode()).decode(),
+                                             "sha": f"sha-{ref}"})
+        if "/contents/" in path and request.method == "PUT":
+            body = json.loads(request.content)
+            files[body["branch"]] = base64.b64decode(body["content"]).decode()
+            return httpx.Response(200, json={})
+        if path.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, json={"object": {"sha": "abc"}})
+        if path.endswith("/git/refs"):
+            return httpx.Response(201, json={})
+        if path.endswith("/pulls") and request.method == "POST":
+            return httpx.Response(201, json={"number": 3, "html_url": "https://github.com/demo/ci/pull/3"})
+        return httpx.Response(404, json={})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await github.propose_fix(http, 77, "orders-db@v3")
+    out = asyncio.run(go())
+    assert out["proposed"] and out["pr"] == 3 and out["merged"] is False and out["files"] == [".github/workflows/leak.yml"]
+    assert "inputs.database_url" not in files["halflife/fix-gh-77"]
+    assert not any("merge" in path for _, path in calls)  # never merges

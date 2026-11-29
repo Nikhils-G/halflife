@@ -154,6 +154,12 @@ def project(events: list[dict]) -> dict:
             elif tool == "redact_source":
                 facts["scrubbed"].append(r.get("source_id"))
                 note(ts, f"scrubbed {r.get('source_id')}")
+            elif tool == "propose_fix":
+                facts["fix"] = {k: r.get(k) for k in ("proposed", "where", "branch", "commit", "files", "pr", "pr_url",
+                                                      "reason")} | {"diff": (r.get("diff") or "")[:6000]}
+                note(ts, f"fix proposed for review: pull request #{r['pr']}" if r.get("pr") else
+                     f"fix proposed for review on branch {r['branch']}" if r.get("proposed") else
+                     f"no code fix: {r.get('reason')}")
     return finalise(facts)
 
 

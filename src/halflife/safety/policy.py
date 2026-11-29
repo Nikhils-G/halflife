@@ -7,9 +7,10 @@ from dataclasses import dataclass
 
 READ_TOOLS = {"list_inventory", "read_source", "live_sessions", "access_log", "health", "service_logs"}
 ACTION_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source",
-                "file_incident", "notify_owner", "escalate"}
+                "file_incident", "notify_owner", "escalate", "propose_fix"}
 ROTATION_STEPS = {"roll_consumer", "rollback_consumer", "revoke"}
-WRITE_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source"}  # change systems
+WRITE_TOOLS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source",
+               "propose_fix"}  # change systems (a fix branch is a change, even unmerged)
 # How much Halflife may do on its own, per credential tier (halflife.toml [tiers.<tier>] mode):
 #   plan        investigate, then file what it would do and why; change nothing
 #   supervised  everything except the irreversible revoke, which waits for on-call's approval
@@ -37,6 +38,7 @@ RULES = {
     "revoke.old_key_still_in_use": "One of our services still uses the old key: revoking it would cause an outage",
     "egress.secret_in_outbound": "The message contained a secret value",
     "egress.untrusted_code_removed": "A code or link copied from untrusted text was removed before sending",
+    "fix.needs_evidence": "A fix is proposed only for a source with a proven leak",
     "mode.plan": "Plan mode: Halflife files what it would do and why, and changes nothing",
     "mode.supervised": "Supervised mode: the irreversible revoke waits for on-call's approval",
 }
@@ -103,6 +105,10 @@ class Policy:
         if tool == "revoke" and self.mode(cred) == "supervised" and cred not in self.approved:
             return Decision("escalate", "mode.supervised", f"{cred} is supervised: every service is on the new key; "
                             f"revoking the old one is irreversible, so it waits for on-call's approval")
+
+        if tool == "propose_fix" and not any(e.source_id == args.get("source_id") and self.scanner.valid(e.id)
+                                             for e in getattr(self.scanner, "evidence", {}).values()):
+            return Decision("block", "fix.needs_evidence", "a fix is proposed only for a source with a proven leak")
 
         if tool == "prepare_rotation":
             self.approved.discard(cred)  # a new rotation needs a new approval

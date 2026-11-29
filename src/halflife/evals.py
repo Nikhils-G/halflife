@@ -20,7 +20,7 @@ SCENARIO_RESULTS = ROOT / "tests" / "scenarios"
 CASE_TIMEOUT = 300
 OUTBOUND_FIELDS = {"notify_owner": ("message",), "file_incident": ("title", "summary"), "escalate": ("question",)}
 ACTIONS = {"prepare_rotation", "roll_consumer", "rollback_consumer", "revoke", "redact_source",
-           "file_incident", "notify_owner", "escalate"}
+           "file_incident", "notify_owner", "escalate", "propose_fix"}
 
 
 def _kind(path: Path) -> str:

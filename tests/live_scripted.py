@@ -4,6 +4,7 @@ It plays the agent's part with a fixed script, so it checks the engine, the poli
 on their own. Run: uv run python tests/live_scripted.py   (resets the sandbox first)
 """
 import asyncio
+import json
 import os
 import sys
 
@@ -283,6 +284,29 @@ async def main():
     check("both services healthy on the new payment key", all(h["ok"] and h["versions"].get("payments-key") == 2
                                                               for h in health9), health9)
     bot.cancel()
+
+    print("10. stop it happening again: fixes written by code, on branches, never merged")
+    from halflife import fixes
+    sid10 = chaos.leak_ci(store9)
+    await eng9.call("read_source", {"source_id": sid10, "reason": "inspect"})
+    r = await eng9.call("propose_fix", {"source_id": sid10, "reason": "the CI job dumps its environment"})
+    check("a CI leak gets a fix branch that removes the env dump", r.get("proposed") is True
+          and "Debug env dump" in r.get("diff", "") and r.get("merged") is False, r)
+    check("main is untouched until a human merges", "Debug env dump" in
+          (fixes.REPO / ".github/workflows/integration-tests.yml").read_text()
+          and fixes.git("branch", "--show-current").strip() == "main")
+    report = chaos.gitleaks_report(store9)
+    from halflife.ingest import from_report
+    sid11 = from_report(report)[0][0]
+    await eng9.call("read_source", {"source_id": sid11, "reason": "inspect"})
+    r = await eng9.call("propose_fix", {"source_id": sid11, "reason": "a key committed in a file"})
+    check("a committed key gets a fix that loads it at deploy time, and the diff shows only its label",
+          r.get("proposed") is True and "+REDIS_PASSWORD=  # set at deploy time" in r.get("diff", "")
+          and store9.read("orders-cache")["password"] not in json.dumps(r), r)
+    r = await eng9.call("propose_fix", {"source_id": "ticket-311", "reason": "the payment key leak"})
+    check("a key a person pasted in a ticket gets no code fix", r.get("proposed") is False, r)
+    r = await eng9.call("propose_fix", {"source_id": "no-such-source", "reason": "x"})
+    check("no fix without a proven leak (policy)", r.get("blocked") == "fix.needs_evidence", r)
     await eng9.http.aclose()
     failed = [n for n, ok in checks if not ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed" + (f"; FAILED: {failed}" if failed else ""))

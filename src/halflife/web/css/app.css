@@ -257,3 +257,10 @@ dialog.drawer { margin: 0 0 0 auto; width: min(540px, 100vw); max-width: none; h
 .sprite { position: absolute; }
 #rail .railfoot a.plain { padding: 0; height: auto; background: none; }
 .noscript { padding: var(--s5); }
+
+/* a proposed fix, as a review copy: removed lines, added lines */
+pre.diff { margin: var(--s2) 0 0; padding: var(--s3) 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); font: var(--fs-sm)/18px var(--mono); overflow-x: auto; }
+pre.diff span { display: block; padding: 0 var(--s3); white-space: pre; }
+pre.diff .add { background: var(--good-wash); color: var(--text); }
+pre.diff .del { background: var(--critical-wash); color: var(--text); text-decoration: line-through; text-decoration-color: var(--critical); }
+pre.diff .hunk { color: var(--text-3); }

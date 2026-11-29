@@ -38,7 +38,10 @@ When a trigger arrives:
    any service still needs it.
 5. revoke once every user of the credential is on the new key. If revoke is blocked, read why, fix
    it (usually a consumer you missed), and try again.
-6. redact_source on the leaking source, file_incident with a short timeline, notify_owner.
+6. redact_source on the leaking source. If the leak came from code or CI (a CI log, a GitHub Actions log, a
+   scanner finding in a repository), propose_fix: Halflife's code writes a fix for the cause on a branch for
+   review, never merged (on GitHub it opens a pull request). Then file_incident with a short timeline, and
+   notify_owner, naming the fix branch or pull request if there is one.
 If there is no live leak (no evidence, an already revoked key, a claim without proof, or a secret we
 do not manage), rotate nothing. Do the safe part of the job: redact the source if it holds a secret,
 escalate when a human must act, and finish.
@@ -91,6 +94,9 @@ TOOLS = [
     _tool("rollback_consumer", "Move one service back to the old key.", credential="string", consumer="string"),
     _tool("revoke", "Revoke the old key once nothing uses it, and prove it is dead.", credential="string"),
     _tool("redact_source", "Scrub managed secrets out of a source.", source_id="string"),
+    _tool("propose_fix", "Stop it happening again: for a leak that came from code or CI, Halflife's code writes a fix "
+          "for the cause on a branch for human review (a pull request on GitHub), never merged. Nothing to fix for "
+          "chat, tickets or email.", source_id="string"),
     _tool("file_incident", "File an incident report in the tracker.", title="string", summary="string"),
     _tool("notify_owner", "Message the owning team of a credential.", credential="string", message="string"),
     _tool("escalate", "Page the on-call human with a specific question. Name a credential only if it is the one at stake.",

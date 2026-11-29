@@ -20,6 +20,7 @@ export function doing(tool, a) {
     list_inventory: 'Checking the inventory',
     live_sessions: `Checking who is connected with ${a.credential}`,
     access_log: `Reading who used ${a.credential} (the server's own log)`,
+    propose_fix: `Writing a fix for what leaked ${a.source_id}`,
     health: `Checking ${a.consumer}`,
     service_logs: 'Reading a service log',
     prepare_rotation: `Creating a new key for ${a.credential}`,
@@ -99,6 +100,10 @@ export function done(tool, a, r, onRecord = {}) {
     }
     case 'redact_source':
       return { tone: 'good', icon: 'erase', text: `Key removed from ${r.source_id}` + (r.github_log_deleted ? '; log deleted on GitHub' : '') };
+    case 'propose_fix':
+      if (r.pr) return { tone: 'good', icon: 'link', text: `Fix proposed: pull request #${r.pr} on GitHub, for review` };
+      if (r.proposed) return { tone: 'good', icon: 'link', text: `Fix proposed on branch ${r.branch}, for review` };
+      return { tone: 'neutral', icon: 'minus', text: `No code fix: ${r.reason}` };
     case 'file_incident':
       return { tone: r.severity === 'breach' ? 'critical' : 'good', icon: 'file', text: `${r.incident} filed` + (r.severity ? `: ${r.severity === 'none' ? 'no exposure' : r.severity}` : '') }; // older traces carry no severity
     case 'notify_owner':

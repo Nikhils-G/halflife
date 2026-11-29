@@ -25,7 +25,9 @@
  *   rollbacks: number, escalations: number, policy_blocks: number, seconds_to_revoke: number|null, cost_inr: number}} Scorecard
  * @typedef {Omit<IncidentSummary, 'outsiders'> & {summary?: string, revoked_at?: number|null, new_key?: string|null,
  *   moved?: string[], scrubbed?: string[], outsiders: Record<string, Outsider>, timeline: TimelineEntry[],
- *   report_markdown: string, scorecard?: Scorecard|null}} Incident
+ *   report_markdown: string, scorecard?: Scorecard|null, fix?: Fix|null}} Incident
+ * @typedef {{proposed?: boolean, where?: string, branch?: string|null, commit?: string|null, files?: string[]|null,
+ *   pr?: number|null, pr_url?: string|null, reason?: string|null, diff?: string}} Fix
  * @typedef {{credential: string, version: number, state: 'current'|'old'|'revoked', in_inventory: boolean}} KeyInUse
  * @typedef {{service: string, ok: boolean, keys: KeyInUse[], errors: string[]}} Service
  * @typedef {{credential: string, owner?: string|null, tier?: string|null, current_key: string,

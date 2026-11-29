@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from . import accesslog, github, incidents, sandbox
+from . import accesslog, fixes, github, incidents, sandbox
 from .drivers import PaymentsDriver, PostgresDriver, ValkeyDriver
 from .safety.policy import OUTBOUND_TEXT, Policy
 from .safety.redact import PATTERNS, redact_tree, strip_tokens, untrusted_tokens
@@ -363,6 +363,27 @@ class Engine:
         if source_id.startswith("gh-") and github.configured():  # a GitHub log can't be edited, only deleted
             out["github_log_deleted"] = await github.delete_logs(self.http, int(source_id[3:]))
         return out
+
+    async def t_propose_fix(self, source_id: str):
+        """Stop it happening again: code picks a fix for the cause of this source's leak, on a branch, never merged."""
+        path = self._source_path(source_id)
+        ev = next((e for e in self.scanner.evidence.values() if e.source_id == source_id and self.scanner.valid(e.id)), None)
+        if ev is None:
+            raise ValueError(f"no proven leak in {source_id}")  # the policy refuses first; this is the second lock
+        label, kind = _label(ev.credential, ev.version), path.parent.name
+        raw, _ = read_untrusted(path)
+        if kind == "ci" and source_id.startswith("gh-"):
+            if not github.configured():
+                return {"proposed": False, "reason": "GitHub is not connected, so no pull request can be opened"}
+            return await github.propose_fix(self.http, int(source_id[3:]), label)
+        if kind == "ci":
+            found = await asyncio.to_thread(fixes.fix_ci_log, source_id, raw, label)
+        elif kind == "scanner":
+            value = self.store.read(ev.credential, ev.version)["password"]
+            found = await asyncio.to_thread(fixes.fix_committed_value, source_id, raw, value, label)
+        else:
+            return {"proposed": False, "reason": f"a person pasted the key into {kind}; no code change prevents that"}
+        return found or {"proposed": False, "reason": "no known cause matches this leak, so no fix is guessed"}
 
     async def t_file_incident(self, title: str, summary: str, credential: str | None = None):
         # the facts come from the audit log, not from the model

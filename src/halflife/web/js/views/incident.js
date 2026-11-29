@@ -51,6 +51,8 @@ export function incident(ctx, id) {
 
         d.scorecard && scoreSection(d.scorecard),
 
+        d.fix && fixSection(d.fix),
+
         h('div', { class: 'split' },
           h('section', { class: 'section proof', 'aria-labelledby': 'h-proof' },
             h('header', null, h('h2', { id: 'h-proof', text: 'Remediation proof' }), h('span', { class: 'aside', text: 'from the audit log, when the incident was filed' })),
@@ -89,6 +91,24 @@ export function incident(ctx, id) {
         auditSection(d.id));
     },
   });
+
+  /** What stops it happening again: the fix Halflife proposed, never merged. @param {import('../types.js').Fix} fx */
+  function fixSection(fx) {
+    const where = fx.pr_url
+      ? h('a', { href: fx.pr_url, target: '_blank', rel: 'noopener' }, icon('ext'), `Pull request #${fx.pr} on GitHub`)
+      : fx.proposed ? h('span', { class: 'mono', text: fx.branch || '' }) : null;
+    const lines = (fx.diff || '').split('\n').filter((l) => l && !l.startsWith('diff --git') && !l.startsWith('index '));
+    return h('section', { class: 'section', 'aria-labelledby': 'h-fix' },
+      h('header', null, h('h2', { id: 'h-fix', text: 'Stops it happening again' }),
+        h('span', { class: 'aside', text: fx.proposed ? 'written by code from the cause, for a human to review and merge' : '' })),
+      fx.proposed
+        ? h('div', null,
+          h('div', { class: 'row', style: 'grid-template-columns:auto minmax(0,1fr)' }, status('good', 'check', 'Fix proposed'),
+            h('span', { class: 'muted truncate' }, where, ' · ', (fx.files || []).join(', '), ' · not merged')),
+          lines.length > 0 && h('pre', { class: 'diff', tabIndex: 0, 'aria-label': 'The change, as a review copy (secret values redacted)' },
+            ...lines.map((l) => h('span', { class: l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : '', text: l + '\n' }))))
+        : h('div', { class: 'row muted', style: 'grid-template-columns:minmax(0,1fr)', text: `No code fix: ${fx.reason || 'nothing in code caused it'}` }));
+  }
 
   /** How the run went, counted from the audit log. @param {import('../types.js').Scorecard} sc */
   function scoreSection(sc) {
