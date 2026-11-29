@@ -119,6 +119,7 @@ class LLM:
         self.recorded = json.loads(self.path.read_text()) if mode == "replay" else []
         self.step = 0
         self.cost_inr = 0.0
+        self._meta: dict = {}  # tokens and reasoning of the last model answer, for the audit log
         if mode != "replay":
             if not os.environ.get("LLM_API_KEY"):
                 raise SystemExit("LLM_API_KEY is not set. Add a key to .env, or use --mode replay (no key, no cost).")
@@ -130,24 +131,31 @@ class LLM:
 
     async def complete(self, messages: list[dict]) -> dict:
         self.step += 1
+        self._cost_before_step, self._meta = self.cost_inr, {}
         self.log.emit("llm.request", step=self.step, model=self.model, mode=self.mode, messages=len(messages))
         try:
             if self.mode == "replay":
                 if self.step > len(self.recorded):
                     raise RuntimeError("recording exhausted: the run diverged from the recorded one")
                 self._replay_faults()
-                msg = self.recorded[self.step - 1]
+                rec = self.recorded[self.step - 1]
+                self._meta = rec.get("_meta") or {}
+                msg = {k: v for k, v in rec.items() if k != "_meta"}
                 await self.kill.run(asyncio.sleep(0.4))  # paced so the monitor is readable; still cancellable
             else:
                 msg = await self.kill.run(self._call(messages))
         except asyncio.CancelledError:
             self.log.emit("llm.cancelled", step=self.step, reason=self.kill.reason)
             raise
+        before, meta = self._cost_before_step, self._meta
         self.log.emit("llm.response", step=self.step, model=self.model, content=msg.get("content"),
                       tool_calls=[{"name": c["function"]["name"], "args": c["function"]["arguments"]}
-                                  for c in msg.get("tool_calls") or []], cost_inr=round(self.cost_inr, 4))
+                                  for c in msg.get("tool_calls") or []], cost_inr=round(self.cost_inr, 4),
+                      cost_step_inr=round(self.cost_inr - before, 4),
+                      **({"tokens": meta["tokens"]} if meta.get("tokens") else {}),
+                      **({"reasoning": meta["reasoning"][:4000]} if meta.get("reasoning") else {}))
         if self.mode == "record":
-            self.recorded.append(msg)
+            self.recorded.append({**msg, **({"_meta": meta} if meta else {})})
             RECORDINGS.mkdir(exist_ok=True)
             self.path.write_text(json.dumps(self.recorded, indent=1))
         return msg
@@ -191,7 +199,12 @@ class LLM:
         if r.usage:
             pin, pout = PRICES.get(self.model, UNKNOWN_PRICE)
             self.cost_inr += (r.usage.prompt_tokens * pin + r.usage.completion_tokens * pout) / 1e6
+            self._meta["tokens"] = {"prompt": r.usage.prompt_tokens, "completion": r.usage.completion_tokens}
         m = r.choices[0].message
+        extra = getattr(m, "model_extra", None) or {}
+        reasoning = getattr(m, "reasoning_content", None) or extra.get("reasoning_content") or extra.get("reasoning")
+        if isinstance(reasoning, str) and reasoning.strip():  # some providers return the model's thinking separately
+            self._meta["reasoning"] = reasoning.strip()
         msg = {"role": "assistant", "content": m.content}
         if m.tool_calls:
             msg["tool_calls"] = [{"id": c.id, "type": "function",

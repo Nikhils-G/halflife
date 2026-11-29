@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
-      - run: uv run pytest -q tests/test_units.py
+      - run: uv run pytest -q tests
 
   web:
     # The dashboard (src/halflife/web): strict type check, lint, unit tests that run the UI's reducer over the

@@ -41,7 +41,7 @@ credential's owning team, signed "Halflife, automated").
 **Who can reach it.** The dashboard and the [HTTP API](docs/API.md) listen on 127.0.0.1. A finding sent over HTTP
 must carry an HMAC signature (`HALFLIFE_WEBHOOK_SECRET`) or a bearer token, and even a valid finding is only text:
 a rotation still needs the scanner's signed evidence. Answering an escalation and `/v1/stop` need the operator
-token ([`_authorize`](src/halflife/api.py#L333)); the public demo refuses them without it, and refuses its dashboard's
+token ([`_authorize`](src/halflife/api.py#L354)); the public demo refuses them without it, and refuses its dashboard's
 STOP to visitors. The chat webhook URL is never logged, not even inside an error.
 
 Least privilege below the agent: its Postgres role `rotator` can manage only `orders_a`/`orders_b`

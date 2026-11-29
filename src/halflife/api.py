@@ -31,7 +31,7 @@ from .incidents import RUN_END, scorecard
 from .incidents import report as incident_report_md
 from .ingest import from_report
 from .ledger import entries as ledger_entries, summary as ledger_summary
-from .safety.policy import RULES
+from .safety.policy import ACTION_TOOLS, RULES, WRITE_TOOLS
 from .secret_store import SANDBOX
 
 KINDS = {"ci", "tickets", "chat", "email", "documents", "web", "scanner", "pull-requests", "transcripts"}
@@ -262,6 +262,27 @@ class Rule(BaseModel):
     rule: str = Field(examples=["revoke.old_key_still_in_use"])
     description: str = Field(examples=["One of our services still uses the old key: revoking it would cause an outage"])
     blocked: int = Field(description="How often it refused or cleaned an action, this watcher run.", examples=[1])
+
+
+class AgentTool(BaseModel):
+    name: str = Field(examples=["revoke"])
+    description: str
+    parameters: list[str] = Field(description="Its arguments (every call also carries a short reason).")
+    kind: str = Field(description="`read` (looks only), `act` (reports or asks: incidents, messages, questions) or "
+                                  "`write` (changes a system: new keys, moved services, revokes, scrubs).")
+
+
+class AgentInfo(BaseModel):
+    model: str = Field(examples=["deepseekv4.1-flash-1017"])
+    fallback_model: str | None = Field(None, examples=["sarvam-105b"])
+    max_steps: int = Field(description="Model decisions allowed in one run before it stops itself.")
+    budget_inr: float = Field(description="Model spend at which one run stops itself.")
+    system_prompt: str = Field(description="The agent's instructions, verbatim. Nothing else is sent to it except "
+                                           "the trigger and the results of its own tool calls.")
+    tools: list[AgentTool]
+    rules: list[dict] = Field(description="Every rule the code enforces on its calls, whatever the model decides.")
+    modes: dict[str, str] = Field(description="How much it may do alone, per credential tier.")
+    completion_check: str
 
 
 class Audit(BaseModel):
@@ -572,6 +593,27 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         log = rt_holder["rt"].log
         ok, n, why = verify(log.path) if log.path.exists() else (True, 0, "no records yet")
         return {"ok": ok, "records": n, "detail": why, "run": getattr(log, "run_id", "")}
+
+    @api.get("/agent", response_model=AgentInfo, tags=["Operations"], summary="How the agent is set up")
+    async def agent_info() -> dict:
+        """Everything that shapes the agent, with nothing hidden: its instructions verbatim, every tool it can call
+        and whether that tool only reads, reports, or changes a system, the rules enforced in code on every call,
+        and how much it may do alone per tier."""
+        from . import agent
+        from .config import TIER_MODES
+
+        tools = []
+        for t in agent.TOOLS:
+            f = t["function"]
+            tools.append({"name": f["name"], "description": f["description"],
+                          "parameters": [p for p in f["parameters"]["properties"] if p != "reason"],
+                          "kind": "write" if f["name"] in WRITE_TOOLS else "act" if f["name"] in ACTION_TOOLS else "read"})
+        return {"model": agent.MODEL, "fallback_model": agent.FALLBACK_MODEL, "max_steps": agent.MAX_STEPS,
+                "budget_inr": agent.BUDGET_INR, "system_prompt": agent.SYSTEM, "tools": tools,
+                "rules": [{"rule": r, "description": d} for r, d in RULES.items()], "modes": TIER_MODES or {"app": "autonomous"},
+                "completion_check": "When the model says it is done, code checks for a rotation left open, a leaked key "
+                                    "still live, or a source still holding a key; it sends the model back twice at "
+                                    "most, then pages a human."}
 
     @api.get("/policy", response_model=list[Rule], tags=["Operations"], summary="The rules enforced in code")
     async def policy() -> list[dict]:

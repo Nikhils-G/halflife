@@ -3,6 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
+/** Requests the fixtures answer: the API, the stream, the demo's leak and the health check. */
+const API = new RegExp(`^http://127\\.0\\.0\\.1:${process.env.HALFLIFE_E2E_PORT || '8811'}/(v1/|stream|leak|healthz)`);
+
 /** @type {Record<string, any>} */
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8'));
 const events = readFileSync(new URL('../../traces/demo-full-story.jsonl', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -13,7 +16,7 @@ const events = readFileSync(new URL('../../traces/demo-full-story.jsonl', import
  * @param {import('@playwright/test').Page} page @param {Record<string, any>} [over]
  */
 async function mock(page, over = {}) {
-  await page.route(/^http:\/\/127\.0\.0\.1:8811\/(v1\/|stream|leak|healthz)/, async (route) => {
+  await page.route(API, async (route) => {
     const url = new URL(route.request().url());
     const hit = over[`${route.request().method()} ${url.pathname}`] ?? over[url.pathname];
     if (typeof hit === 'function') return hit(route, url);

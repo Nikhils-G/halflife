@@ -659,7 +659,7 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/audit", "/v1/policy", "/v1/session", "/v1/escalations",
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
                                   "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace",
-                                  "/v1/incidents/{incident_id}/report.md"}  # the dashboard's own
+                                  "/v1/incidents/{incident_id}/report.md", "/v1/agent"}  # the dashboard's own
     # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
     findings = spec["paths"]["/v1/findings"]["post"]
@@ -990,3 +990,15 @@ def test_arming_a_trap_adds_a_live_url_and_keeps_the_trap():
         armed = arm(text, p, url)
         assert armed.count(url) == 1, p.name
         assert all(line in armed for line in text.splitlines()), p.name  # its injection and broken data are kept
+
+
+def test_api_agent_shows_its_instructions_tools_and_rules(tmp_path, monkeypatch):
+    from halflife import agent
+
+    info = _api(tmp_path, monkeypatch).get("/v1/agent").json()
+    assert info["system_prompt"] == agent.SYSTEM and info["max_steps"] == agent.MAX_STEPS
+    kinds = {t["name"]: t["kind"] for t in info["tools"]}
+    assert len(kinds) == len(agent.TOOLS)
+    assert (kinds["live_sessions"], kinds["file_incident"], kinds["revoke"]) == ("read", "act", "write")
+    assert "reason" not in next(t for t in info["tools"] if t["name"] == "revoke")["parameters"]
+    assert any(r["rule"] == "blast_radius.one_at_a_time" for r in info["rules"])

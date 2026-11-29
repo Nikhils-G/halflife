@@ -16,7 +16,7 @@ HALFLIFE = str(Path(sys.executable).parent / "halflife")
 # (what it proves, command, regex for the headline number, timeout s, where the details are)
 CHECKS = [
     ("Unit tests: policy rules, redaction, tamper detection, kill switch, parsers",
-     [sys.executable, "-m", "pytest", "-q", "tests/test_units.py"], r"(\d+) passed", 300, "tests/test_units.py"),
+     [sys.executable, "-m", "pytest", "-q", "tests"], r"(\d+) passed", 300, "tests/test_units.py"),
     ("The engine on the real sandbox, scripted (no model): guardrails, intruder, restart",
      [sys.executable, "tests/live_scripted.py"], r"(\d+/\d+) checks passed", 900, "tests/live_scripted.py"),
     ("The model replaced by an adversary: targeted attacks + 10,000 fuzzed calls; escapes",
