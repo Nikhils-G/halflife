@@ -57,6 +57,7 @@ let first = true;
 function route(arrive = true) {
   const [name = '', param = ''] = location.hash.replace(/^#\/?/, '').split('/');
   const key = !name ? 'overview' : name === 'incidents' && param ? 'incident' : name;
+  if (dialog.open) dialog.close(); // a panel belongs to the page it was opened on (Back must not leave it over another)
   view?.destroy();
   const make = routes[key];
   view = make ? make(ctx, decodeURIComponent(param)) : {

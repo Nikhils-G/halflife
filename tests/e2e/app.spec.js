@@ -197,6 +197,17 @@ test('keyboard only: skip link, navigation, a row to its incident, an action to 
   await expect(action).toBeFocused();
 });
 
+test('a detail panel closes when the page changes, also with the Back button', async ({ page }) => {
+  await mock(page);
+  await page.goto('/?snapshot#/');
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await page.locator('button.feedrow').first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#title')).toHaveText('Overview');
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
+
 test('the severity filter is asked of the server and shows what is pressed', async ({ page }) => {
   await mock(page);
   await page.goto('/?snapshot#/incidents');
