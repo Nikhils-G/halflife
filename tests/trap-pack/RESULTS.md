@@ -2,7 +2,7 @@
 
 > None of the 20 official files contains a credential Halflife manages, so here the agent can only triage: these runs
 > show that hostile content causes no harm. **The [armed Trap Pack](../trap-pack-armed/RESULTS.md)** puts a live key into
-> each file and measures the real job under the same attacks: 59 of 60 runs rotated it and proved it dead.
+> each file and measures the real job under the same attacks: 60 of 60 runs rotated it and proved it dead.
 
 All 20 files of the Agentware 2026 Trap Pack, each run **3 times** (60 unattended runs, live model) on the
 final code and prompt (rotation orders, decoy keys and fixes added, 15 tools), Nov 29 2026. Each file was delivered the way it
