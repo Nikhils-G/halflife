@@ -1,0 +1,76 @@
+/* Design tokens. Every colour, size and duration in the app comes from here.
+   Calm console: neutral greys with a slight cool bias; colour means status and nothing else;
+   one accent for focus and selection. Light and dark are both first-class. */
+
+@font-face { font-family: "Inter"; src: url("../fonts/inter-latin-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/jetbrains-mono-latin-var.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: light;
+  /* surfaces and lines */
+  --bg: #ffffff;
+  --bg-subtle: #f6f6f7;
+  --bg-hover: #f0f0f2;
+  --line: #e7e7ea;
+  --line-strong: #d2d2d8;
+  /* text: primary, secondary, tertiary (each at least 4.5:1 on --bg; checked by tests/web/tokens.test.js) */
+  --text: #1a1a1e;
+  --text-2: #5b5c66;
+  --text-3: #6f707b;
+  /* the one accent: focus rings, links, the selected nav item */
+  --accent: #5250d8;
+  --accent-wash: #eeeefc;
+  --on-accent: #ffffff;
+  /* status: only ever status, always with an icon and a word (each at least 3:1 on --bg) */
+  --critical: #cf2f27;
+  --warning: #a8650a;
+  --good: #17843a;
+  --neutral: #6f707b;
+  --critical-wash: #fdf0ef;
+  --warning-wash: #fdf5e6;
+  --good-wash: #ebf7ee;
+
+  /* type */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs: 13px;
+  --fs-md: 15px;
+  --fs-lg: 20px;
+  --fs-xl: 40px;
+  --lh: 20px;
+
+  /* space (4 px grid), shape, motion */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --row: 36px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --scrim: rgba(20, 20, 30, .4);
+  --shadow: 0 1px 2px rgba(20, 20, 30, .06), 0 12px 32px -12px rgba(20, 20, 30, .18);
+  --fast: 150ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --rail: 208px;
+  --measure: 72ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0e0f11; --bg-subtle: #151619; --bg-hover: #1b1c20; --line: #24252a; --line-strong: #34353c;
+    --text: #ededf0; --text-2: #a3a4ae; --text-3: #8a8b96;
+    --accent: #908ef4; --accent-wash: #1d1d33; --on-accent: #111122;
+    --critical: #f0655f; --warning: #e2a53a; --good: #45c268; --neutral: #8a8b96;
+    --critical-wash: #2a1716; --warning-wash: #2a2112; --good-wash: #13261a;
+    --scrim: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px -12px rgba(0, 0, 0, .8);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0f11; --bg-subtle: #151619; --bg-hover: #1b1c20; --line: #24252a; --line-strong: #34353c;
+  --text: #ededf0; --text-2: #a3a4ae; --text-3: #8a8b96;
+  --accent: #908ef4; --accent-wash: #1d1d33; --on-accent: #111122;
+  --critical: #f0655f; --warning: #e2a53a; --good: #45c268; --neutral: #8a8b96;
+  --critical-wash: #2a1716; --warning-wash: #2a2112; --good-wash: #13261a;
+  --scrim: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px -12px rgba(0, 0, 0, .8);
+}

@@ -72,7 +72,7 @@ service, egress, dead key, fake ticket, restart in the middle of a rotation). Bo
 
 ## 2. Live monitoring
 
-`uv run halflife demo` serves **http://127.0.0.1:8808** ([`create_app`](src/halflife/monitor.py#L28)): the
+`uv run halflife demo` serves **http://127.0.0.1:8808** ([`create_app`](src/halflife/monitor.py#L46)): the
 incident tape (every tool call with the agent's stated reason, policy decisions with rule ids, results,
 health-soak dots), a strip of services with the key version each one is using right now, every key
 version (current / still valid / revoked), sessions from unknown addresses marked `INTRUDER`, the

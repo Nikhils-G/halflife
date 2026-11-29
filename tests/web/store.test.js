@@ -1,0 +1,56 @@
+// The reducer is run over the real, committed traces: if an event's shape drifts from what the UI expects, this fails.
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { initial, reduce } from '../../src/halflife/web/js/store.js';
+
+const TRACES = new URL('../../traces/', import.meta.url);
+/** @param {string} name @returns {import('../../src/halflife/web/js/types.js').AuditEvent[]} */
+const load = (name) => readFileSync(new URL(name, TRACES), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+/** @param {import('../../src/halflife/web/js/types.js').AuditEvent[]} events */
+const run = (events) => { const m = initial(); for (const e of events) reduce(m, e); return m; };
+
+for (const name of readdirSync(TRACES).filter((f) => f.endsWith('.jsonl'))) {
+  test(`${name}: every event reduces to rows a person can read`, () => {
+    const m = run(load(name));
+    assert.ok(m.groups.length >= 1);
+    for (const g of m.groups) {
+      for (const r of g.rows) {
+        assert.ok(r.text.trim(), `empty row for ${r.key}`);
+        assert.doesNotMatch(r.text, /undefined|\[object Object\]|NaN/, r.text);
+      }
+    }
+    assert.doesNotMatch(m.headline.title + m.headline.sub, /undefined|\[object Object\]|NaN/);
+  });
+}
+
+test('the full story: the exposure window matches the filed incident, and the intruder is cut off', () => {
+  const events = load('demo-full-story.jsonl');
+  const m = run(events);
+  const breach = events.find((e) => e.type === 'incident.filed' && e.data.severity === 'breach');
+  assert.ok(breach && m.lastWindow?.end);
+  assert.ok(Math.abs((m.lastWindow.end - m.lastWindow.t0) - breach.data.time_to_revoke_s) <= 1);
+  assert.deepEqual(m.lastWindow.marks.map((k) => k.tone).filter((t) => t !== 'neutral'), ['critical', 'accent', 'good']);
+  // the intruder is on screen, cut off, until the next alert starts a new incident
+  const strangers = Object.values(run(events.slice(0, events.indexOf(breach) + 1)).strangers);
+  assert.equal(strangers.length, 1);
+  assert.equal(strangers[0].cut, true);
+  assert.deepEqual(m.strangers, {});
+  assert.equal(m.headline.title, 'Waiting for a human'); // the story ends on a question nobody has answered
+  assert.equal(m.killed, false);
+});
+
+test('a reconnect that replays events changes nothing', () => {
+  const events = load('demo-full-story.jsonl');
+  const m = run(events);
+  const before = JSON.stringify(m.groups);
+  for (const e of events) assert.equal(reduce(m, e), false);
+  assert.equal(JSON.stringify(m.groups), before);
+  assert.equal(m.lastId, `${events.at(-1)?.run}:${events.at(-1)?.seq}`);
+});
+
+test('the kill switch trace ends stopped', () => {
+  const m = run(load('kill-switch.jsonl'));
+  assert.equal(m.killed, true);
+  assert.equal(m.headline.title, 'Stopped');
+});

@@ -756,3 +756,29 @@ def test_stream_backlog_resumes_or_starts_at_an_incident():
     assert [e["seq"] for e in backlog(records, "8", 600)] == [9, 10]  # a reconnect gets only what it missed
     assert len(backlog(records, "", 600)) == 10
     assert [e["seq"] for e in backlog(records, "", 3)][0] == 6  # a long history starts at an alert, never mid-incident
+
+
+def test_a_closed_browser_connection_cannot_kill_a_server_command():
+    """SIGPIPE's default action ends the process without a word. Only `replay`, which is piped into `head`, may
+    restore it; `demo` and `watch` serve browsers, which close connections in the middle of a response."""
+    import inspect
+
+    from halflife import cli
+    source = inspect.getsource(cli.main)
+    assert source.count("signal.SIGPIPE, signal.SIG_DFL") == 1
+    assert source.index('a.cmd == "replay"') < source.index("signal.SIGPIPE, signal.SIG_DFL") < source.index("replay(a.run_id)")
+
+
+def test_the_dashboard_is_served_with_a_policy_that_allows_only_its_own_files(tmp_path, monkeypatch):
+    import re
+
+    c = _api(tmp_path, monkeypatch)
+    page = c.get("/app/")
+    assert page.status_code == 200 and 'src="js/main.js"' in page.text
+    for r in (page, c.get("/app/js/main.js"), c.get("/app/css/tokens.css")):
+        assert r.status_code == 200
+        assert "default-src 'self'" in r.headers["content-security-policy"]
+        assert "unsafe" not in r.headers["content-security-policy"]
+    # the policy forbids inline script and style, so the page must carry none, and load nothing from another host
+    assert not re.search(r"<script(?![^>]*\bsrc=)|\sstyle=|\son\w+=|https?://(?!feathericons\.com)", page.text)
+    assert c.get("/app/../monitor.py").status_code == 404

@@ -5,12 +5,30 @@ stream that is the audit trail, so the screen and the record can't disagree.
 """
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import api, sandbox
+
+WEB = Path(__file__).parent / "web"
+# The app is its own files and nothing else: no inline script or style, no third-party host, no framing.
+CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+       "frame-ancestors 'none'; form-action 'none'")
+
+
+class WebApp(StaticFiles):
+    """The dashboard's static files, each sent with the content security policy."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-cache"  # no build step, so no hashed file names: always revalidate
+        return response
 
 
 def backlog(records: list[dict], last_seq: str, tail: int) -> list[dict]:
@@ -115,6 +133,7 @@ def create_app(rt_holder: dict, leak=None) -> FastAPI:
             return JSONResponse({"error": "STOP is disabled in the public demo"}, status_code=403)
         return pull_stop()  # a distinct name: calling a handler named like the function it wraps returns a coroutine
 
+    app.mount("/app", WebApp(directory=WEB, html=True), name="app")
     return app
 
 
