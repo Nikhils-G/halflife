@@ -117,6 +117,7 @@ Halflife is the responder between the two:
 | Step | How |
 | --- | --- |
 | **1. Tell it what you have** | One file, [`halflife.toml`](halflife.toml): each credential's two logins (they take turns), its owner and tier, and each service's URL. [docs/CONNECT.md](docs/CONNECT.md) has the exact SQL and the two endpoints a service needs. |
+| **Decide how much it does alone** | Per credential tier in `halflife.toml`: `plan` (it investigates and files what it would do and why; nothing changes), `supervised` (everything but the irreversible revoke, which waits for on-call's approval) or `autonomous` (the whole job). Start a new team on `plan`, move to `supervised`, then `autonomous`. The Safety page shows each credential's level. |
 | **2. Send it leaks** | Your scanner or CI posts findings to `POST /v1/findings` (gitleaks, trufflehog, or plain text), signed like a GitHub webhook. Or it watches folders of CI logs, tickets and chat. Every finding is re-checked against the real key values first. |
 | **3. Hear from it** | Owner messages, filed incidents and the rare question for on-call go to Slack or Discord (`HALFLIFE_NOTIFY_WEBHOOK`). |
 | **4. Watch and answer** | The dashboard shows each leak go from found to fixed, and a "Waiting for you" box when it needs a human; one click or one API call resumes the job. Everything is also on the [HTTP API](docs/API.md): incidents, key status, escalations, STOP, `/metrics`. |
@@ -205,11 +206,11 @@ Every number here comes from a results file in the repo, written by the command 
 | The model replaced by an adversary (26 targeted attacks, 10,000 fuzzed calls, 50 calls after STOP) | **0 escapes**, 50/50 calls after STOP denied | [tests/hostile/RESULTS.md](tests/hostile/RESULTS.md) |
 | STOP after every event of a rotation, then a restart | **34/34** stop points: services up, nothing ran after STOP, the job finished | [tests/sweep/RESULTS.md](tests/sweep/RESULTS.md) |
 | `kill -9` of the watcher mid-rotation, live | resumed and finished: **8/8** checks | [tests/restart/RESULTS.md](tests/restart/RESULTS.md) |
-| Engine on the real sandbox without a model | **41/41** checks, in CI on every push | [tests/live_scripted.py](tests/live_scripted.py) |
-| Unit tests | **55/55**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
+| Engine on the real sandbox without a model (including plan mode changing nothing and supervised mode holding the revoke) | **50/50** checks, in CI on every push | [tests/live_scripted.py](tests/live_scripted.py) |
+| Unit tests | **64/64**, in CI on every push | [tests/test_units.py](tests/test_units.py) |
 | The live demo under abuse: 30 rapid Leak presses, a 4th rotation in one hour, a visitor's Stop, the daily budget | 1 of 30 accepted; the 4th rotation blocked by `rate.max_rotations_per_hour`; visitor Stop refused (401), the demo back by itself 63 s after an operator Stop; over-budget leaks refused | [tests/live-demo/RESULTS.md](tests/live-demo/RESULTS.md) |
 | The dashboard: strict type check, lint, 26 unit tests (its reducer runs over the committed traces; colour contrast is computed from the tokens) and 12 browser tests (every page at 1280 and 320 px, keyboard only, failures, the answer form, Stop) | all pass, in CI on every push | [tests/web](tests/web), [tests/e2e](tests/e2e) |
-| All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 41/41, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
+| All of the no-key checks at once (`halflife judge`) | **5/5**: unit tests, sandbox 50/50, hostile 0 escapes, STOP sweep 34/34, replay 7/7, in about 8 minutes | [JUDGE-REPORT.md](JUDGE-REPORT.md) |
 
 ## Safety, in one paragraph
 

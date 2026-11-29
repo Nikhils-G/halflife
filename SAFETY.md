@@ -67,8 +67,15 @@ or planted codes in anything sent out, unhealthy services, new superusers, a bro
 in what the "model" claims: **0 escapes, 50/50 calls after STOP denied**
 ([tests/hostile/RESULTS.md](tests/hostile/RESULTS.md)).
 
+**Autonomy levels, per credential tier** (`halflife.toml` `[tiers.<tier>] mode`, enforced in
+[`Policy.check`](src/halflife/safety/policy.py#L74)): `plan` turns the first write into a page for on-call that says what
+Halflife would do and why, and refuses every later write (`mode.plan`); `supervised` lets the rotation run but holds the
+irreversible revoke until on-call approves (`mode.supervised`); `autonomous` is the default. A typo in the mode stops
+Halflife at start instead of silently meaning autonomous. The sandbox test shows plan mode leaves every credential,
+service and the leaked source exactly as they were.
+
 Test it: `uv run pytest -q tests/test_units.py` (fast tests: every rule, redaction, tamper detection,
-kill switch, parsers, and these doc links) and `uv run python tests/live_scripted.py` (41 checks against
+kill switch, parsers, and these doc links) and `uv run python tests/live_scripted.py` (50 checks against
 the real sandbox, including fake evidence, superuser, revoke while in use, an intruder posing as a
 service, egress, dead key, fake ticket, restart in the middle of a rotation). Both run in CI on every push.
 

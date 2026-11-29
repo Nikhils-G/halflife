@@ -72,3 +72,23 @@ watcher pid 2231900: HALFLIFE_DAILY_BUDGET_INR=100
 ActiveState=active
 Restart=on-failure
 ```
+
+## The since-launch ledger survives a full sandbox reset (Sun 29 Nov 2026, 17:52 IST)
+
+A public watcher with the real model; a visitor presses Leak a key; then `halflife up` wipes the sandbox (new
+credentials, no incidents) and the watcher starts again. Output unedited:
+
+```
+[17:51:49] == watcher starts (first start reads back older watcher logs on this machine)
+  ledger: incidents=6 proven_dead=5 chain_ok=True by_trigger={'before the ledger': 6} | newest: n=7 INC-004 ci-4471 trigger=before the ledger trace_kept=True
+[17:51:52] == a visitor presses Leak a key
+{"injected":"leak-ci"}
+  ledger: incidents=7 proven_dead=6 chain_ok=True by_trigger={'before the ledger': 6, 'visitor': 1} | newest: n=8 INC-001 ci-4471 trigger=visitor trace_kept=True
+  trace of entry 8 -> 200
+[17:52:38] == full sandbox reset (halflife up: new credentials, incidents and state wiped)
+  incidents left in the sandbox tracker: 0
+  ledger: incidents=7 proven_dead=6 chain_ok=True by_trigger={'before the ledger': 6, 'visitor': 1} | newest: n=8 INC-001 ci-4471 trigger=visitor trace_kept=True
+  after the reset, trace of entry 8 -> 200
+  /v1/incidents (this sandbox) now lists 0 incidents
+[17:52:52] == done
+```
