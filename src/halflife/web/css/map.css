@@ -1,0 +1,51 @@
+/* The rotation map: one small diagram per credential, side by side where they fit. Colour only for status: a key's
+   state, a service's health, an intruder. Edges animate when a service moves (not with reduced motion). */
+
+.rmap { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: var(--s5) var(--s6); padding-top: var(--s3); }
+.rmap-cred { min-width: 0; }
+.rmap-head { display: flex; align-items: center; gap: var(--s3); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.rmap-head .mono { font-weight: 600; color: var(--text); }
+.rmap-svg { display: block; width: 100%; height: auto; margin-top: var(--s2); overflow: visible; }
+.rmap-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+.rmap text { font: var(--fs-sm) var(--font); fill: var(--text); }
+.rmap text.colhead { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; fill: var(--text-3); }
+.rmap text.note { font-size: var(--fs-xs); fill: var(--text-3); }
+.rmap text.kname { font: 600 var(--fs-sm) var(--mono); fill: var(--text); }
+.rmap .glyph { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.rmap .glyph.current { color: var(--good); }
+.rmap .glyph.old { color: var(--warning); }
+.rmap .glyph.revoked, .rmap .glyph.critical { color: var(--critical); }
+.rmap .svc.ok { fill: var(--good); }
+.rmap .svc.down { fill: var(--critical); }
+.rmap .chip rect { fill: var(--bg); stroke: var(--line-strong); stroke-width: 1; }
+.rmap .chip.revoked rect { fill: var(--bg-subtle); stroke: var(--line); }
+.rmap .chip.revoked text.kname { fill: var(--text-3); }
+.rmap .strike { stroke: var(--text-3); stroke-width: 1.5; stroke-dasharray: 1; }
+.rmap .chip.changed .strike { animation: rm-draw .6s ease-out both; }
+.rmap .edge { fill: none; stroke-width: 1.5; stroke-linecap: round; }
+.rmap .edge.current { stroke: var(--line-strong); }
+.rmap .edge.old { stroke: var(--warning); }
+.rmap .edge.revoked, .rmap .edge.intruder { stroke: var(--critical); }
+.rmap .edge.intruder { stroke-width: 2; }
+.rmap .edge.cut { stroke: var(--line-strong); }
+.rmap .edge.cut.enter { animation: rm-cool 1s ease-out both; }
+.rmap .cutmark line { stroke: var(--critical); stroke-width: 2; stroke-linecap: round; }
+.rmap .cutmark.enter { animation: rm-pop .4s ease-out both; transform-box: fill-box; transform-origin: center; }
+.rmap .edge.enter { stroke-dasharray: 1; animation: rm-draw .8s ease-out both; }
+.rmap .edge.leave { stroke: var(--line-strong); animation: rm-fade .8s ease-out forwards; }
+.rmap .mnode.gone text.name { fill: var(--text-3); }
+@keyframes rm-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes rm-fade { to { opacity: 0; } }
+@keyframes rm-cool { from { stroke: var(--critical); } }
+@keyframes rm-pop { from { opacity: 0; transform: scale(.3); } }
+
+.keyview { flex: none; }
+.keyview button { display: inline-flex; align-items: center; gap: 6px; }
+.keyview .ic { width: 13px; height: 13px; }
+.section > header .keyview { margin-left: var(--s3); }
+.section > header:has(.keyview) { flex-wrap: wrap; row-gap: var(--s2); } /* on a phone the toggle drops below the title */
+@media (max-width: 860px) { .section > header .keyview { margin-left: auto; } }
+@media (prefers-reduced-motion: reduce) {
+  .rmap .edge.enter, .rmap .edge.cut.enter, .rmap .cutmark.enter, .rmap .chip.changed .strike { animation: none; }
+  .rmap .edge.leave { display: none; }
+}

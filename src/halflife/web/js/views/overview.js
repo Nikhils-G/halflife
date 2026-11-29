@@ -1,11 +1,12 @@
 // Overview: for the person on call. In order: is something wrong, does it need me, what happened lately,
 // who holds which key. One line of figures, no tiles.
 
-import { h, replace } from '../dom.js';
+import { h, icon, replace } from '../dom.js';
 import { api } from '../api.js';
 import { resource } from '../resource.js';
 import { bind, empty, skeleton } from '../components/state.js';
 import { ask } from '../components/ask.js';
+import { rotationMap } from '../components/map.js';
 import { headlineNode, incidentRow, keymap, sinceLine } from '../components/rows.js';
 import { exposureWindow } from '../components/window.js';
 import { money, secs } from '../format.js';
@@ -16,6 +17,29 @@ export function overview(ctx) {
   const incidents = resource((s) => api.incidents({ limit: 6 }, s), { every: 5000 });
   const services = resource((s) => api.services(s), { every: 2000 });
   const ledger = resource((s) => api.ledger({ limit: 1 }, s), { every: 15000 });
+  const creds = resource((s) => api.credentials(s), { every: 5000 }); // the map draws keys nobody is on yet
+
+  // Who holds which key, as a map (default) or the table; the choice is this viewer's and is remembered
+  const map = rotationMap();
+  /** @type {'map'|'table'} */
+  let keysView = 'map';
+  try { if (localStorage.getItem(VIEW_KEY) === 'table') keysView = 'table'; } catch { /* storage blocked: the default */ }
+  const viewButtons = /** @type {const} */ (['map', 'table']).map((v) => h('button', { type: 'button', 'aria-pressed': String(v === keysView),
+    onclick: () => setView(v) }, icon(v === 'map' ? 'map' : 'list'), v === 'map' ? 'Map' : 'Table'));
+  /** @param {'map'|'table'} v */
+  function setView(v) {
+    keysView = v;
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* not remembered */ }
+    viewButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(['map', 'table'][i] === v)));
+    if (services.state.data) replace(keys, keyView(services.state.data));
+  }
+  /** @param {import('../types.js').Service[]} s */
+  function keyView(s) {
+    const strangers = Object.values(ctx.store.model.strangers);
+    if (keysView === 'table') return keymap(s, strangers);
+    map.update(s, creds.state.data ?? [], strangers);
+    return map.node;
+  }
 
   const headline = h('div');
   const figureLine = h('div');
@@ -47,7 +71,7 @@ export function overview(ctx) {
       drawnEnd = w?.end;
     }
     const s = services.state.data;
-    if (s) replace(keys, keymap(s, Object.values(m.strangers)));
+    if (s) replace(keys, keyView(s));
   }
 
   const unsub = [
@@ -93,8 +117,9 @@ export function overview(ctx) {
       loading: () => skeleton(3, [22, 12, 12]),
       isEmpty: (s) => !s.length,
       empty: () => empty('key', 'No services listed', 'List your services and credentials in halflife.toml.'),
-      render: (s) => keymap(s, Object.values(ctx.store.model.strangers)),
+      render: (s) => keyView(s),
     }),
+    creds.subscribe(() => { if (services.state.data && keysView === 'map') replace(keys, keyView(services.state.data)); }),
   ];
   paint();
 
@@ -105,14 +130,17 @@ export function overview(ctx) {
     h('section', { class: 'section', 'aria-labelledby': 'h-recent' },
       h('header', null, h('h2', { id: 'h-recent', text: 'Recent incidents' }), h('a', { class: 'aside', href: '#/incidents', text: 'All incidents' })), recent),
     h('section', { class: 'section', 'aria-labelledby': 'h-keys' },
-      h('header', null, h('h2', { id: 'h-keys', text: 'Who holds which key' }), h('span', { class: 'aside', text: 'asked live from each service' })), keys));
+      h('header', null, h('h2', { id: 'h-keys', text: 'Who holds which key' }), h('span', { class: 'aside', text: 'asked live from each service' }),
+        h('div', { class: 'seg keyview', role: 'group', 'aria-label': 'Show who holds which key as' }, ...viewButtons)), keys));
 
   return {
     node,
     title: 'Overview',
-    destroy() { unsub.forEach((u) => u()); figures.stop(); incidents.stop(); services.stop(); ledger.stop(); win?.destroy(); },
+    destroy() { unsub.forEach((u) => u()); figures.stop(); incidents.stop(); services.stop(); ledger.stop(); creds.stop(); win?.destroy(); map.destroy(); },
   };
 }
+
+const VIEW_KEY = 'halflife-keys-view';
 
 /** One open question per credential, the newest. @param {import('../types.js').Question[]} qs */
 function waiting(qs) {
