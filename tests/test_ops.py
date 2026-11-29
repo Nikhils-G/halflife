@@ -9,16 +9,18 @@ import pytest
 
 from halflife import doctor
 
-HEALTHY = {"ok": True, "versions": {"orders-db": 2, "orders-cache": 2}, "errors": {}}
+HEALTHY = {"ok": True, "versions": {"orders-db": 2, "orders-cache": 2, "payments-key": 1}, "errors": {}}
 
 
 def test_drift_lists_services_missing_from_the_inventory_with_the_line_that_fixes_it():
     health = {"storefront": HEALTHY, "worker": HEALTHY, "cron": {"ok": True, "versions": {"orders-db": 2}},
               "gone": ConnectionError("refused")}
-    assert doctor.drift_from(health) == [{
-        "credential": "orders-db", "service": "cron",
-        "snippet": '[credentials.orders-db]\nconsumers_on_record = ["storefront", "worker", "cron"]'}]
-    assert doctor.drift_from({"storefront": HEALTHY, "worker": HEALTHY}) == []
+    found = {(d["credential"], d["service"]): d["snippet"] for d in doctor.drift_from(health)}
+    assert found == {  # both on purpose in the sandbox: inventories drift
+        ("orders-db", "cron"): '[credentials.orders-db]\nconsumers_on_record = ["storefront", "worker", "cron"]',
+        ("payments-key", "worker"): '[credentials.payments-key]\nconsumers_on_record = ["storefront", "worker"]'}
+    on_record = {"ok": True, "versions": {"orders-db": 2, "orders-cache": 2}}  # what the inventory lists for both
+    assert doctor.drift_from({"storefront": HEALTHY, "worker": on_record}) == []
 
 
 def test_service_checks_say_what_is_wrong_and_what_to_do():
@@ -53,7 +55,8 @@ def _fake_checks(monkeypatch, postgres_ok=True):
 
     def evidence_key():
         return [doctor._r("evidence-key", "Scanner evidence can be signed", True, "present")]
-    for name, fn in (("_engine", engine), ("_postgres", postgres), ("_valkey", valkey), ("_addresses", addresses),
+    for name, fn in (("_engine", engine), ("_postgres", postgres), ("_valkey", valkey), ("_payments", valkey),
+                     ("_addresses", addresses),
                      ("healths", healths), ("_evidence_key", evidence_key)):
         monkeypatch.setattr(doctor, name, fn)
 

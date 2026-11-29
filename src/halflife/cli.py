@@ -529,6 +529,9 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="halflife", description="Leaked credential to revoked, unattended.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("up", help="create the sandbox with fresh credentials")
+    dr = sub.add_parser("doctor", help="check halflife.toml against the systems it describes (read-only)")
+    dr.add_argument("--model", action="store_true", help="also make one tiny model call")
+    sub.add_parser("mcp", help="serve Halflife's tools to any MCP client over stdio")
     r = sub.add_parser("run", help="inject one incident and let the agent handle it")
     r.add_argument("scenario", choices=SCENARIOS)
     r.add_argument("--mode", choices=["live", "record", "replay"], default="live")
@@ -626,6 +629,13 @@ def main() -> None:
             print(f"wrote {a.out}")
         else:
             print(text, end="")
+        return
+    if a.cmd == "doctor":
+        from . import doctor
+        sys.exit(doctor.main(["--model"] if a.model else []))
+    if a.cmd == "mcp":
+        from . import mcp_server
+        mcp_server.main()
         return
     if a.cmd == "resolve":
         resolve(a.credential, a.note)

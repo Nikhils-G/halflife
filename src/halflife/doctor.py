@@ -49,12 +49,32 @@ async def _guard(id: str, title: str, check) -> list[dict]:
 
 
 async def _engine(name: str, engine: dict) -> list[dict]:
+    if engine.get("url"):  # an API provider: its health endpoint
+        url = engine["url"].rstrip("/")
+        async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+            (await http.get(f"{url}/health")).raise_for_status()
+        return [_r(f"engine:{name}", f"Engine {name} reachable", True, f"{url} answers")]
     host, port = engine.get("host", "127.0.0.1"), engine.get("port")
     if not port:
         return [_r(f"engine:{name}", f"Engine {name} reachable", None, "no port in halflife.toml, so not checked")]
     _, writer = await asyncio.open_connection(host, port)
     writer.close()
     return [_r(f"engine:{name}", f"Engine {name} reachable", True, f"{host}:{port} answers")]
+
+
+async def _payments(creds: dict) -> list[dict]:
+    """The provider's admin token works and can see the key slots (read-only: it lists recent callers)."""
+    from .drivers import PaymentsDriver
+    from .sandbox import rotators
+
+    token = rotators().get("payments")
+    if not token:
+        return [_r("rotator:payments", "Rotator may manage the payment keys", False, "no admin token",
+                   "Run uv run halflife up (the sandbox makes one), or set HALFLIFE_ROTATOR_PAYMENTS.")]
+    slots = [i for _, pair in creds.values() for i in pair]
+    await PaymentsDriver(token).clients(slots)
+    return [_r("rotator:payments", "Rotator may manage the payment keys", True,
+               f"the admin token works for {', '.join(slots)}")]
 
 
 async def _postgres(creds: dict) -> list[dict]:
@@ -240,7 +260,7 @@ async def run(model: bool = False, http: httpx.AsyncClient | None = None) -> lis
             by_engine.setdefault(engine, {})[cred] = (engine, pair)
         checks = [_guard(f"engine:{n}", f"Engine {n} reachable", _engine(n, e)) for n, e in ENGINES.items()]
         for engine, creds in by_engine.items():
-            probe = {"postgres": _postgres, "valkey": _valkey}.get(engine)
+            probe = {"postgres": _postgres, "valkey": _valkey, "payments": _payments}.get(engine)
             if probe:
                 checks.append(_guard(f"rotator:{engine}", f"Rotator logs in to {engine}", probe(creds)))
         checks.append(_guard("addresses", "Halflife can tell our sessions from an outsider's", _addresses()))
