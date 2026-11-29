@@ -12,7 +12,7 @@
  *   leaked_key?: string|null, source?: string|null, time_to_revoke_s?: number|null, proved_dead?: boolean|null,
  *   escalated?: boolean|null, detected_at?: number|null, filed_at?: number|null, outsiders: string[]}} IncidentSummary
  * @typedef {{client: string, claims_to_be?: string|null, sessions?: number, statements?: Record<string, number>,
- *   failed_logins_after_revoke?: number, cut_by_revoke?: boolean}} Outsider
+ *   failed_logins_after_revoke?: number, cut_by_revoke?: boolean, refunded?: number}} Outsider
  * @typedef {{at: string, ts?: number, what: string}} TimelineEntry
  * @typedef {{n: number, at: number|null, trigger: string, incident: string|null, source: string|null, severity: string|null,
  *   credential: string|null, seconds_to_revoke: number|null, proved_dead: boolean|null, policy_blocks: number,
