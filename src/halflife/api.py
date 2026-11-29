@@ -417,6 +417,18 @@ class Ledger(BaseModel):
 
 LEDGER_FIELDS = ("trigger", "incident", "source", "severity", "credential", "seconds_to_revoke", "proved_dead",
                  "policy_blocks", "human_touches", "cost_inr")
+EXAMPLES = Path(__file__).resolve().parents[2] / "traces"  # the real runs committed with Halflife
+
+
+class Example(BaseModel):
+    name: str = Field(examples=["demo-full-story"])
+    records: int = Field(description="Audit records in the file.", examples=[248])
+    runs: int = Field(description="Agent runs in it (one per alert or resume).", examples=[4])
+    mode: str | None = Field(None, description="`live`, `record` (live, and saved for replay) or `replay`.")
+    cost_inr: float = Field(description="Model cost of its runs.")
+    human_touches: int = Field(description="Answers from on-call during it.")
+    stopped: bool = Field(description="Stop was pressed during it.")
+    first_trigger: str | None = Field(None, description="What started its first run.")
 
 
 def _ledger_row(r: dict) -> dict:
@@ -677,6 +689,42 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None, rotate=
             f" · median {round(s['median_seconds_to_revoke'])} s" if s["median_seconds_to_revoke"] is not None else "")
         return PlainTextResponse(badge_svg("leaks killed", right), media_type="image/svg+xml",
                                  headers={"Cache-Control": "max-age=60"})
+
+    # ---- the records behind the Agent and Audit log pages: committed example runs, and the live run's raw log
+    @api.get("/examples", response_model=list[Example], tags=["Incidents"], summary="Example runs to watch")
+    async def examples() -> list[dict]:
+        """The real runs committed with Halflife (`traces/`), so anyone can watch and verify a run without waiting
+        for one: how many records and runs each has, how it ran, and what started it."""
+        out = []
+        for path in sorted(EXAMPLES.glob("*.jsonl")):
+            records = _records(path)
+            start = next((e for e in records if e["type"] == "run.start"), {"data": {}})
+            out.append({"name": path.stem, "records": len(records),
+                        "runs": sum(e["type"] == "run.start" for e in records),
+                        "mode": start["data"].get("mode"),
+                        "cost_inr": round(sum(e["data"].get("cost_inr") or 0 for e in records if e["type"] == "run.finish"), 4),
+                        "human_touches": sum(e["type"] == "oncall.answer" for e in records),
+                        "stopped": any(e["type"] == "kill.engaged" for e in records),
+                        "first_trigger": next((e["data"].get("message") for e in records if e["type"] == "trigger"), None)})
+        return out
+
+    @api.get("/examples/{name}", response_class=PlainTextResponse, tags=["Incidents"],
+             summary="An example run's audit records", responses={404: {"description": "No such example"}})
+    async def example(name: str) -> str:
+        """One committed run's hash-chained audit records, one JSON object per line, exactly as they were written."""
+        found = {p.stem: p for p in EXAMPLES.glob("*.jsonl")}  # only names in the folder: never a path from the request
+        if name not in found:
+            raise HTTPException(404, "no such example")
+        return found[name].read_text()
+
+    @api.get("/audit/records", response_class=PlainTextResponse, tags=["Operations"], summary="The live audit log")
+    async def audit_records(tail: int = 5000) -> str:
+        """The running watcher's audit records, one JSON object per line, exactly as written, so a browser can check
+        the hash chain itself. `tail` keeps the newest records (1 to 20000); a cut log starts mid-chain."""
+        path = rt_holder["rt"].log.path
+        lines = path.read_text().splitlines() if path.exists() else []
+        keep = lines[-max(1, min(tail, 20000)):]
+        return "\n".join(keep) + ("\n" if keep else "")
 
     @api.get("/services", response_model=list[Service], tags=["Credentials"], summary="Who holds which key")
     async def services() -> list[dict]:

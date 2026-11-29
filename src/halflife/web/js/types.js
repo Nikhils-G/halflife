@@ -48,5 +48,11 @@
  *   moved: string[], window: Window|null, open: boolean}} Group
  * @typedef {{tone: Tone, icon: string, title: string, sub: string}} Headline
  * @typedef {{client: string, credential: string, key: string, claims_to_be?: string|null, cut: boolean}} Stranger
+ *
+ * @typedef {{name: string, description: string, parameters: string[], kind: 'read'|'act'|'write'}} AgentTool
+ * @typedef {{model: string, fallback_model?: string|null, max_steps: number, budget_inr: number, system_prompt: string,
+ *   tools: AgentTool[], rules: {rule: string, description: string}[], modes: Record<string, string>, completion_check: string}} AgentInfo
+ * @typedef {{name: string, records: number, runs: number, mode?: string|null, cost_inr: number, human_touches: number,
+ *   stopped: boolean, first_trigger?: string|null}} Example
  */
 export {};

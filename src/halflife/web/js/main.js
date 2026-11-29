@@ -12,6 +12,8 @@ import { drafts } from './components/ask.js';
 import { empty } from './components/state.js';
 import { initPalette } from './components/palette.js';
 import { activity } from './views/activity.js';
+import { agent } from './views/agent.js';
+import { audit } from './views/audit.js';
 import { connect as connectView } from './views/connect.js';
 import { incident } from './views/incident.js';
 import { history } from './views/history.js';
@@ -52,19 +54,20 @@ const ctx = { store, session: () => session, snapshot, questions, confirmStop };
 
 // ---------------------------------------------------------------- routes
 /** @type {Record<string, (ctx: Context, param: string) => View>} */
-const routes = { overview, activity, incidents, incident, history, keys, safety, connect: connectView, insights, how };
+const routes = { overview, activity, incidents, incident, history, keys, safety, connect: connectView, insights, how, agent, audit };
 /** @type {View|null} */
 let view = null;
 let first = true;
 
 /** @param {boolean} [arrive] false when the same page is only redrawn: no scroll, no focus move */
 function route(arrive = true) {
-  const [name = '', param = ''] = location.hash.replace(/^#\/?/, '').split('/');
+  const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+  const param = rest.join('/'); // views decode their own parts: #/incidents/INC-001/agent, #/agent/example/<name>
   const key = !name ? 'overview' : name === 'incidents' && param ? 'incident' : name;
   if (dialog.open) dialog.close(); // a panel belongs to the page it was opened on (Back must not leave it over another)
   view?.destroy();
   const make = routes[key];
-  view = make ? make(ctx, decodeURIComponent(param)) : {
+  view = make ? make(ctx, param) : {
     node: empty('search', 'This page does not exist', 'Pick a place from the menu.', h('a', { class: 'btn', href: '#/' }, 'Go to Overview')),
     title: 'Not found', destroy() {},
   };
@@ -72,7 +75,7 @@ function route(arrive = true) {
   replace($('#title'), ...(view.parent ? [h('a', { class: 'crumb', href: view.parent.href, text: view.parent.title }), h('span', { class: 'faint', text: ' / ' })] : []), view.title);
   document.title = `${view.title} · Halflife`;
   for (const a of document.querySelectorAll('#rail a[data-route]')) {
-    const on = a.getAttribute('data-route') === (key === 'incident' ? 'incidents' : key);
+    const on = a.getAttribute('data-route') === (key === 'incident' ? 'incidents' : key === 'audit' ? 'agent' : key);
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   }
   if (arrive && !first) { window.scrollTo({ top: 0 }); $('#main').focus({ preventScroll: true }); } // keyboard and screen-reader users land on the new page
