@@ -28,13 +28,15 @@ export function overview(ctx) {
   let win = null;
   /** @type {import('../types.js').Window|null|undefined} */
   let drawn;
+  /** the window's end when it was drawn: the same window object is closed in place by the revoke @type {number|null|undefined} */
+  let drawnEnd;
 
   function paint() {
     const m = ctx.store.model;
     replace(headline, headlineNode(m.headline));
     const group = m.groups[m.groups.length - 1];
     const w = group?.window ?? m.lastWindow;
-    if (w !== drawn || (w && !w.end)) {
+    if (w !== drawn || (w && (!w.end || w.end !== drawnEnd))) {
       win?.destroy();
       const rows = group?.rows ?? [];
       win = w ? exposureWindow(w, { live: !w.end && !ctx.snapshot, until: rows[rows.length - 1]?.ts }) : null;
@@ -42,6 +44,7 @@ export function overview(ctx) {
         h('header', null, h('h2', { text: w?.end ? 'Latest rotation' : 'Exposure window, still open' }),
           h('span', { class: 'aside', text: w?.end ? 'how long the leaked key stayed usable, to scale' : 'the leaked key still works: nothing has revoked it yet' })), win.node)] : []));
       drawn = w;
+      drawnEnd = w?.end;
     }
     const s = services.state.data;
     if (s) replace(keys, keymap(s, Object.values(m.strangers)));

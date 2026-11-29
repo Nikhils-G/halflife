@@ -274,6 +274,22 @@ test('when the live stream drops, the page says so and resumes after the last ev
   expect(asked[1]).toBe(`?after=${encodeURIComponent(`${events[29].run}:${events[29].seq}`)}`);
 });
 
+test('when the key is revoked while you watch, the exposure window says so', async ({ page }) => {
+  const revoke = events.findIndex((e) => e.type === 'tool.done' && e.data.tool === 'revoke');
+  /** @type {number} */
+  let calls = 0;
+  const sse = (/** @type {any[]} */ list) => list.map((e) => `id: ${e.run}:${e.seq}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+  await mock(page, { '/stream': (/** @type {import('@playwright/test').Route} */ route) => {
+    calls += 1;
+    if (calls === 1) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(events.slice(0, revoke - 5)) });
+    if (calls === 2) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(events.slice(revoke - 5, revoke + 2)) });
+    return route.abort('connectionrefused');
+  } });
+  await page.goto('/#/');
+  await expect(page.locator('#main')).toContainText('Latest rotation');
+  await expect(page.locator('#main')).not.toContainText('still open');
+});
+
 test('the theme choice is remembered', async ({ page }) => {
   await mock(page);
   await page.emulateMedia({ colorScheme: 'light' });
