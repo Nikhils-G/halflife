@@ -66,17 +66,24 @@ export function connect(ctx) {
           command(`curl -X POST ${origin}/v1/findings \\\n  -H "Authorization: Bearer $HALFLIFE_API_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"source": "ci-build-77", "kind": "ci", "text": "<the log that leaked>"}'`),
           auth === 'open' && h('p', { class: 'hint', text: 'Set HALFLIFE_API_TOKEN or HALFLIFE_WEBHOOK_SECRET before exposing this beyond your machine.' }),
           !i.public && testButton()),
+        integration('Scanner reports: gitleaks, trufflehog',
+          status('good', 'check', 'Understood as written'),
+          'Post the report exactly as the scanner writes it: a gitleaks JSON report or trufflehog JSON lines. Each finding becomes one item for the agent.',
+          command(`gitleaks detect --report-format json --report-path report.json\ncurl -X POST ${origin}/v1/findings \\\n  -H "Authorization: Bearer $HALFLIFE_API_TOKEN" --data-binary @report.json`)),
         integration('Alerts out: Slack or Discord',
           i.chat_alerts ? status('good', 'check', 'Connected') : status('neutral', 'minus', 'Not connected'),
           i.chat_alerts ? 'Breaches, questions for on-call and stops are posted to your channel as they happen.'
-            : 'Set HALFLIFE_NOTIFY_WEBHOOK to an incoming-webhook URL and restart. Breaches, questions for on-call and stops are then posted as they happen.'),
+            : 'Set HALFLIFE_NOTIFY_WEBHOOK to a Slack incoming-webhook URL, or a Discord webhook URL ending in /slack, and restart. Breaches, questions for on-call and stops are then posted as they happen.'),
         integration('GitHub Actions logs',
           i.github_actions ? status('good', 'check', `Watching ${i.github_actions}`) : status('neutral', 'minus', 'Not connected'),
           i.github_actions ? 'Finished workflow runs are read for leaked keys; a log that leaked one is deleted after the rotation.'
             : 'Set HALFLIFE_GITHUB_REPO and HALFLIFE_GITHUB_TOKEN and restart. Halflife then reads finished workflow runs and deletes a log that leaked a key.'),
-        integration('API',
-          h('a', { class: 'btn', href: '/docs', target: '_blank', rel: 'noopener' }, icon('book'), 'API reference'),
-          'Everything on these pages comes from the same HTTP API you can call: incidents, keys, the audit trail, answering on-call, Stop.',
+        integration('API and monitoring',
+          status('good', 'check', 'Built in'),
+          'Everything on these pages comes from the same HTTP API you can call: incidents, keys, the audit trail, answering on-call, Stop. Liveness, Prometheus metrics and every audit event as a live stream are there for your own monitoring.',
+          h('div', { class: 'form-actions' },
+            ...[['/docs', 'book', 'API reference'], ['/healthz', 'activity', 'Health'], ['/metrics', 'list', 'Metrics'], ['/stream', 'ext', 'Event stream']]
+              .map(([href, i, label]) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener' }, icon(i), label))),
           session.needs_token && tokenField()));
     },
   });

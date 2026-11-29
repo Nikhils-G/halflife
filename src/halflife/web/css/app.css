@@ -129,7 +129,7 @@ label.lbl { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
 textarea, input[type="text"], input[type="password"] { width: 100%; padding: var(--s2) var(--s3); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); line-height: var(--lh); resize: vertical; }
 textarea:focus-visible, input:focus-visible { outline-offset: 0; }
 .field-error { color: var(--critical); font-size: var(--fs-sm); display: flex; gap: 6px; align-items: center; }
-.form-actions { display: flex; gap: var(--s2); align-items: center; }
+.form-actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .hint { color: var(--text-3); font-size: var(--fs-sm); }
 
 /* states: loading, empty, error, stale */

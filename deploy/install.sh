@@ -58,7 +58,7 @@ systemctl reload caddy
 
 echo "==> health"
 for _ in $(seq 1 45); do
-  if curl -fsS "http://127.0.0.1:$PORT/state" >/dev/null 2>&1; then echo "up: https://$HOST"; exit 0; fi
+  if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then echo "up: https://$HOST"; exit 0; fi
   sleep 2
 done
 journalctl -u halflife -n 60 --no-pager
