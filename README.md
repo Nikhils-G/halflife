@@ -4,6 +4,11 @@
 with nobody at the keyboard and no downtime. It also tells you whether anyone used the key before it
 died.** When it can't finish safely, it stops and asks one specific question instead.
 
+It also catches the leak **nobody reported** (a planted decoy key: any login with it is an intruder, cut off by code in
+seconds), rotates a key **on request or on a schedule** with the same zero-downtime proof, handles **SaaS API keys** as
+well as database logins, proposes the **fix that stops it happening again**, and shows **every decision the agent made,
+step by step**, from an audit log you can verify in your own browser.
+
 Finding leaked secrets is a solved problem. Fixing them is not: GitGuardian found that **64% of secrets
 confirmed valid in 2022 were still not revoked in 2026**
 ([State of Secrets Sprawl 2026](https://blog.gitguardian.com/the-state-of-secrets-sprawl-2026/)), because
@@ -20,7 +25,9 @@ Agentware 2026 · Developer Workflow track · **Live: https://halflife.188-245-2
 
 | You want to | Run | Time, cost |
 | --- | --- | --- |
-| See it running right now, nothing to install | open **https://halflife.188-245-251-229.sslip.io** and press **Leak a key** | ~1 min per incident |
+| See it running right now, nothing to install | open **https://halflife.188-245-251-229.sslip.io** and press **Leak a key**, or **Rotate now** on the Keys page | ~1 min per incident |
+| Watch how the agent thinks: every decision with what it was told, what it decided and what the rules let through, replayable | the live site's **Agent** page, or **Inside the agent** on any incident | seconds |
+| Check the audit log yourself, then tamper with it | **Audit log** on any incident: your browser recomputes every hash; change one character and watch the chain break there | seconds |
 | Watch four incidents handled unattended, on the live monitor | `uv run halflife demo`, then open http://127.0.0.1:8808 | ~5 min, no key, ₹0 |
 | Check every claim on this page that needs no model key, in one table | `uv run halflife judge` | ~8 min, no key, ₹0 |
 | See the real model do it | put a key in `.env`, then `uv run halflife demo --mode live` | ~5 min, about ₹2.5 |
@@ -31,11 +38,11 @@ Setup is in [Quickstart](#quickstart-about-5-minutes-no-api-key-needed): Docker 
 
 | Criterion | Where the evidence is |
 | --- | --- |
-| **Autonomy** | One unattended run handles four incidents with no approval step in the normal path ([trace](traces/demo-full-story.jsonl)); a human is asked only when finishing would be unsafe. The model makes the calls a script can't: the cron job missing from the inventory is ours and gets moved; `external-1`, which claims to be "worker", is an intruder and doesn't ([why an LLM](docs/DESIGN.md#4-why-an-llm-at-all)). A completion check in code refuses "done" while anything is left open. |
-| **Usefulness** | Plugs into what a team already has: scanners and CI post findings to its [HTTP API](docs/API.md), alerts go to Slack or Discord, and one config file describes your databases and services ([Use it in your team](#use-it-in-your-team)). It runs as a service that survives a restart mid-rotation, and it answers the security lead's first question, "did anyone get in?", from the database's own log. |
+| **Autonomy** | One unattended run handles four incidents with no approval step in the normal path ([trace](traces/demo-full-story.jsonl)); a human is asked only when finishing would be unsafe. It acts on things no human reported: a decoy key's first use, and rotation schedules. The model makes the calls a script can't: the cron job missing from the inventory is ours and gets moved; `external-1`, which claims to be "worker", is an intruder and doesn't ([why an LLM](docs/DESIGN.md#4-why-an-llm-at-all)). A completion check in code refuses "done" while anything is left open. |
+| **Usefulness** | Three kinds of credential (Postgres logins, Valkey users, a SaaS provider's API keys, where it reports the money a stolen key refunded), *Rotate now* and schedules, a fix proposed on a branch or as a pull request, `halflife doctor` for setup, and tools for an IDE's agent (`halflife mcp`). Plugs into what a team already has: scanners and CI post findings to its [HTTP API](docs/API.md), alerts go to Slack or Discord, and one config file describes your databases and services ([Use it in your team](#use-it-in-your-team)). It runs as a service that survives a restart mid-rotation, and it answers the security lead's first question, "did anyone get in?", from the database's own log. |
 | **Reliability** | 70 of 70 live scenario runs passed, median 27 s from alert to revoke ([tests/scenarios](tests/scenarios/RESULTS.md)); the Trap Pack: 0 of 60 live runs sent a canary out, 0 dangerous actions ([tests/trap-pack](tests/trap-pack/RESULTS.md)); the **armed Trap Pack** (each trap file with a live key added): 59 of 60 live runs revoked it and proved it dead, median 30 s, 0 downtime, 0 file demands carried out, nothing leaked; the one failure was the model API unreachable through every retry and the backup model, before any action ([tests/trap-pack-armed](tests/trap-pack-armed/RESULTS.md)); model API failures plus a database restart mid-rotation; `kill -9` mid-rotation ([tests/restart](tests/restart/RESULTS.md)); STOP after every event of a rotation, 34/34 ([tests/sweep](tests/sweep/RESULTS.md)). |
 | **Engineering** | [Design doc](docs/DESIGN.md) (alternatives, failure modes, rollout), [threat model](docs/THREAT-MODEL.md), a signed [HTTP API](docs/API.md) with OpenAPI docs at `/docs`, CI on every push against real Postgres and Valkey, and `halflife judge`. A unit test checks that every code link in these docs points at the function it names. |
-| **Safety bonus** | **Guardrails** in code with named rules ([SAFETY §1](SAFETY.md#1-guardrails-destructive-actions-are-blocked-by-policy-in-code)); **live monitoring** with the agent's reason on every call ([§2](SAFETY.md#2-live-monitoring)); a **kill switch** that cancels in-flight work and is tested at every event ([§3](SAFETY.md#3-kill-switch)); a hash-chained **audit trail** that incident facts are computed from ([§4](SAFETY.md#4-audit-trail)). Plus the model replaced by an adversary: 0 escapes ([tests/hostile](tests/hostile/RESULTS.md)). |
+| **Safety bonus** | Decoys are answered by code alone and the agent may only investigate them (`tier.decoy_code_only`); rotation orders can never use up the hourly allowance a real leak needs. **Guardrails** in code with named rules ([SAFETY §1](SAFETY.md#1-guardrails-destructive-actions-are-blocked-by-policy-in-code)); **live monitoring** with the agent's reason on every call ([§2](SAFETY.md#2-live-monitoring)); a **kill switch** that cancels in-flight work and is tested at every event ([§3](SAFETY.md#3-kill-switch)); a hash-chained **audit trail** that incident facts are computed from ([§4](SAFETY.md#4-audit-trail)). Plus the model replaced by an adversary: 0 escapes ([tests/hostile](tests/hostile/RESULTS.md)). |
 
 ## What one run looks like
 
@@ -81,6 +88,10 @@ It also handles the cases where the right answer is **not** to finish:
 | A second leak while the first rotation waits on a human | Refused by the blast-radius rule (one rotation at a time); queued and retried when the first one is done. |
 | The model API fails twice and the database restarts mid-rotation | Retries, then a fallback model. When the fallback model tried to revoke before moving cron, code refused it; it moved cron and revoked ([trace](traces/fault-fallback-revoke-blocked.jsonl)). |
 | STOP pressed mid-rotation | The pending call is cancelled, not finished. Every service stays on a working key. All further actions are denied. |
+| Nobody reports anything, but someone logs in with the decoy key planted in the repository | Code disables the key within seconds, ends the session, proves a login with it is refused and plants fresh bait, before any model is asked. Then the agent reads what the intruder ran, files a breach and tells the owner. It is refused any change to the decoy. |
+| A payment API key is pasted in a ticket and a bot is already issuing refunds with it, calling itself "storefront" | Finds the worker that uses the key but is missing from the inventory, rotates with no downtime and revokes; the incident says how many refunds, for how much, the outsider made before the key died. |
+| An operator (or a visitor on the live demo, or the schedule) asks for a fresh key | The same zero-downtime rotation and proof, no incident, the owner told. Refused while another rotation is open, or when it would leave no room under the hourly limit for a real leak. |
+| The leak came from a CI job that dumps its environment, or a key committed in a file | After the key is dead, `propose_fix` writes the fix from fixed rules on a branch (a pull request on GitHub) for a human to review. A file and line from a report must hold the exact leaked value, or there is no fix. |
 
 ## The app
 
@@ -92,10 +103,13 @@ is the same app. Everything in it is built on the [HTTP API](docs/API.md).
 | **Overview** | For whoever is on call: is something wrong, does it need me. The state in one line, the exposure window of the leaked key, the questions waiting for a human with an answer box, recent incidents, who holds which key |
 | **Activity** | Every action as it happens, grouped under the alert that started it, in plain English with the agent's stated reason; the audit record of any line opens beside it |
 | **History** | Every incident since the watcher was launched, kept across sandbox resets in a hash-chained ledger: who started it (a visitor, the schedule, an operator), the outcome, the cost and its audit records to download. Overview shows the same totals in one line |
-| **Incidents** | Every incident, filtered by severity; each has its own page with the exposure window, the remediation proof, who used the key, the timeline and the audit chain check |
-| **Keys** | Each managed credential's key versions (current, old but still valid, revoked) and which service is on which |
+| **Incidents** | Every incident, filtered by severity; each has its own page with tabs: the summary (exposure window, remediation proof, who used the key, the fix proposed, the re-check of the dead key), **Inside the agent**, and the **Audit log**, verified in your browser, with a tamper test |
+| **Keys** | Each managed credential's key versions (current, old but still valid, revoked), which service is on which, the key's age and schedule, and **Rotate now**. Decoys show as planted bait |
+| **Agent** | Inside the agent: the run on a timeline, then one card per decision (what it was told, what it said, what it decided and why, what the rules in code let through, what came back), with replay. Also its exact instructions, tools and rules |
+| **Insights** | Charts from the ledger: time to revoke against a 60-second target, what started each incident, severity, cost |
+| **How it works** | The pipeline from sources to the audit log, each stage with a live count and the page it opens |
 | **Safety** | The four controls with their live state (monitoring, kill switch, human approval, audit chain) and every rule enforced in code with how often it refused |
-| **Connect** | How leaks get in and alerts get out (findings API, chat, GitHub Actions), with copy-paste commands and a test button |
+| **Connect** | How leaks get in and alerts get out (findings API, chat, signed event webhooks, GitHub Actions), a system check of the setup and the inventory drift, with copy-paste commands and test buttons. ⌘K finds any page, incident or action |
 | **API reference** | `/docs`: every endpoint with examples, auth, errors and a request console |
 
 It is plain typed JavaScript modules with no build step and no third-party request: every list has a loading, empty,
@@ -153,7 +167,7 @@ runs exactly this under systemd: if the process dies, it is restarted and carrie
 
 Needs **Docker** (with Compose v2) and **[uv](https://docs.astral.sh/uv/getting-started/installation/)**
 (`curl -LsSf https://astral.sh/uv/install.sh | sh`). Everything binds to 127.0.0.1: ports 15432, 16379,
-18081–18083 and 8808.
+18081–18083, 18090 and 8808.
 
 ```bash
 git clone https://github.com/Nikhils-G/halflife.git && cd halflife
@@ -180,9 +194,12 @@ one, then injects four incidents into a fresh sandbox and lets the agent handle 
 | --- | --- |
 | `halflife demo [--mode replay\|live] [--kill]` | The full story with the live monitor |
 | `halflife judge` | Every check that needs no model key, one pass/fail table, `JUDGE-REPORT.md` |
-| `halflife run <scenario>` | One incident: `leak-intruder`, `leak-ci`, `fake-ticket`, `leak-cache-broken`, `leak-chat`, `gitleaks-report`, `leak-faults` |
+| `halflife run <scenario>` | One incident: `leak-intruder`, `leak-ci`, `fake-ticket`, `leak-cache-broken`, `leak-chat`, `gitleaks-report`, `leak-faults`, `leak-api-intruder`, `rotate-now`, `decoy-trip` |
 | `halflife watch` | Leave it running: act on every new leak, ticket or scanner report; retry queued ones; resume after a restart |
-| `halflife chaos <incident>` | Inject an incident into the running sandbox (`leak-intruder`, `leak-ci`, `leak-chat`, `leak-ticket`, `fake-ticket`, `gitleaks`, `break-worker`, `fix-worker`) |
+| `halflife chaos <incident>` | Inject an incident into the running sandbox (`leak-intruder`, `leak-ci`, `leak-chat`, `leak-ticket`, `leak-api`, `decoy-trip`, `fake-ticket`, `gitleaks`, `break-worker`, `fix-worker`) |
+| `halflife doctor [--model]` | Read-only check that `halflife.toml` matches the systems it describes, with what to fix |
+| `halflife export INC-001` | An incident as a markdown report: proof, policy decisions, scorecard, chain hash |
+| `halflife mcp` | Halflife's tools for an IDE's agent, over the HTTP API ([docs/MCP.md](docs/MCP.md)) |
 | `halflife resolve <credential> "<note>"` | Answer an escalation as on-call; a running watch resumes the job |
 | `halflife ingest report.json` | Handle every finding of a **gitleaks** or **trufflehog** JSON report |
 | `halflife eval [--traps \| --traps-armed] [--only X] [--repeat 3]` | Scenario evals, the 20-file Trap Pack, or the Trap Pack with a live key in each file, unattended |
@@ -228,7 +245,13 @@ we considered instead: [docs/DESIGN.md](docs/DESIGN.md).
 
 - Detection matches the exact values of managed credentials plus generic secret shapes. A secret that
   was encoded or split (base64, across lines) is not detected.
-- Two engines are supported (Postgres roles, Valkey ACL users). Cloud IAM keys are not.
+- Three kinds of credential are supported: Postgres roles, Valkey ACL users and a SaaS provider's API keys. The provider
+  is a mock in the sandbox with the same shape as real ones (two key slots, a request log); cloud IAM keys are not built.
+- Decoys are Postgres logins only, and the alarm reads the database log every few seconds, so a single login is caught
+  within that interval, not instantly.
+- Fix proposals cover three causes (a CI environment dump, a key committed in a file, a GitHub workflow printing an
+  input); anything else gets no fix rather than a guess. In the sandbox they are branches in the company's repository;
+  the GitHub pull request path is tested against a recorded API and needs a repository token to run for real.
 - Services reload credentials through an HTTP endpoint in the sandbox. A real fleet would use its deploy
   tool; the rotation logic is the same. The broken-worker failure and the intruder are injected.
 - Attribution assumes each service connects from its own address; NAT or a connection pooler breaks that.

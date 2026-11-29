@@ -113,6 +113,22 @@ switched to the weaker fallback model. That model called `revoke` before moving 
 cron still on the old key and refused with `revoke.old_key_still_in_use`. The model read the refusal, moved
 cron, and revoked. The model proposes; code disposes.
 
+The same split decides who answers what:
+
+- **A decoy key is answered by code alone.** Nothing legitimate uses it, so a login with it needs no judgement and no
+  rotation: code disables it, ends the session, proves a login is refused and plants fresh bait within seconds of the
+  database log showing the login, even while the agent is busy elsewhere. Waiting for a model there would only give
+  the intruder time. The agent comes after, for what needs reading and writing: what the intruder ran, the incident,
+  the owner. The policy refuses it any change to a decoy (`tier.decoy_code_only`).
+- **A rotation order goes through the agent and every guardrail, like a leak.** An order gets its own signed
+  evidence, so the evidence, one-at-a-time and hourly-limit rules apply unchanged; the agent still has to find who
+  really uses the key (worker uses the payment key without being on record). Orders are refused when they would leave
+  no room under the hourly limit for a real leak, so planned work can never starve an emergency.
+- **A fix is written by code, never by the model.** `propose_fix` only asks; fixed rules write the patch (remove a CI
+  environment dump, load a committed key at deploy time, stop a workflow printing an input), so nothing an attacker
+  writes into a report can become code. A file and line taken from a report must name a tracked file holding the
+  exact leaked value, or there is no fix. It never merges.
+
 ## 5. Alternatives considered
 
 | Alternative | Why not |
@@ -121,7 +137,8 @@ cron, and revoked. The model proposes; code disposes.
 | Fixed SOAR playbook or runbook script | Breaks on messy inputs and unrecorded consumers. Cannot triage hostile text. |
 | Vault dynamic secrets | Prevents long-lived keys from now on. Does not handle a leak of an existing static credential shared across services. |
 | Two passwords on one identity | Postgres has one password per role. Valkey allows several, but cannot disconnect only the clients that used the old one. Separate identities make the old key countable and killable. |
-| Human approval before each change | Approval fatigue, and slower than the attacker window. Halflife pages a human only when it cannot proceed safely. |
+| Human approval before each change | Approval fatigue, and slower than the attacker window. Halflife pages a human only when it cannot proceed safely. Teams that want it per tier get `plan` and `supervised` modes. |
+| A honeypot service (a fake database) for the decoys | A real login on the real database is what a leaked key looks like to an attacker, and the server's own log already records what they try. No second system to keep convincing. |
 
 ## 6. Failure modes
 

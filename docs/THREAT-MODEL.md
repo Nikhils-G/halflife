@@ -96,3 +96,9 @@ The model sits on the untrusted side of `Engine.call`: everything it asks for is
 - **Pattern filters.** Unknown secret shapes and lower-case markers pass the generic filters; managed values
   are always replaced exactly. Encoded or split secrets are not detected.
 - **Cost caps are per run**, not global: a flood of new items means a flood of runs.
+- **Decoys are seen by polling.** The alarm reads the database log every 5 seconds, so a single login is caught
+  within that interval, and an attacker who logs in once and leaves is cut off after the fact (the cut and the
+  fresh bait still happen, and the breach is filed). Any login with the live bait trips it, including a curious
+  colleague's; that is the point of a decoy, but it means nobody should test it by hand.
+- **Rotate now on the public demo** is open to visitors, with the same guards as Leak a key: one item at a time, and
+  never past what the hourly limit keeps for a real leak.

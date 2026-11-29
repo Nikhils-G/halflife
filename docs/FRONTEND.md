@@ -34,6 +34,10 @@ One vocabulary: a **credential** is the managed thing (`orders-db`); a **key** i
 | `js/store.js` | A pure reducer from audit events to what the screen shows. No DOM, so tests run it over `traces/` |
 | `js/components/state.js` | Loading, empty, error and stale, in one place, so every list has all of them |
 | `js/components/ask.js` | The answer form: never loses what was typed |
+| `js/trace.js`, `js/verify.js` | Audit records into runs, steps and a timeline; the hash chain re-checked in the browser (SHA-256 of each raw line without its hash, the same result as the server on every committed record) |
+| `js/components/agentview.js`, `waterfall.js`, `auditlog.js` | Inside the agent (one card per decision, replay), its timeline, and the audit log explorer with the tamper test |
+| `js/components/map.js`, `charts.js` | The live rotation map and the Insights charts, each with a table twin |
+| `js/components/palette.js`, `alerts.js` | ⌘K and the `g` shortcuts; alerts on this device |
 | `js/views/` | One file per page |
 | `js/types.js` | The shapes of the API and the events, as JSDoc typedefs |
 

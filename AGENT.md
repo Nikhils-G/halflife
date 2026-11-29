@@ -5,6 +5,15 @@ from "found" to "revoked and proven dead", unattended: confirm it, move every se
 no downtime, revoke the old key, scrub the leak, file the incident and tell the owner. When it can't finish
 safely, it stops and escalates with a specific question.
 
+Four things start a run, and each is worded to the agent for what it is:
+
+| Trigger | Where it comes from | What the agent does |
+| --- | --- | --- |
+| **Scanner alert** | the deterministic scanner found a live managed key in a CI log, ticket, chat, scanner report or GitHub Actions log | the whole job above, plus `propose_fix` for the cause when the leak came from code or CI |
+| **Rotation order** | *Rotate now* on the Keys page or `POST /v1/credentials/{c}/rotate`, or the tier's schedule (`rotate_every_days`) | the same zero-downtime rotation; nothing leaked, so no scrub and no incident. Orders are refused when they could leave no room under the hourly limit for a real leak |
+| **Decoy alarm** | someone logged in with a planted decoy key that nothing legitimate uses. Code has already disabled it, ended its sessions and planted fresh bait | reads what the intruder ran (`access_log`), files the breach, tells the owner. It may change nothing on a decoy (`tier.decoy_code_only`) |
+| **On-call answer / restart** | `halflife resolve`, the dashboard's answer box, or a restart that finds a rotation left open | resumes the open rotation from the servers' real state |
+
 ## Architecture
 
 ```
@@ -39,10 +48,10 @@ revoke; pausing or killing at any step before revoke leaves every service workin
 | `list_inventory` | Credentials, owners, tiers, consumers on record | no | - |
 | `read_source` | Read a registered CI log, ticket, chat or document, with scanner findings | no | registered source ids only, never paths; output redacted |
 | `live_sessions` | Live DB/cache sessions per key version, each labelled by network address: a service name, or `external-N` for anyone else | no | managed credentials only; a client's self-reported name is untrusted and only shown if short and plain |
-| `access_log` | Who used a database key since it was exposed: sessions, statement counts by verb and table, failed logins after the revoke | no | Postgres keys only; an outsider's SQL is reduced to counts before the model sees it |
+| `access_log` | Who used a database or API key since it was exposed: sessions or calls, statement counts by verb and table (or calls per route, and money refunded), failed logins after the revoke | no | database and API-key credentials; an outsider's SQL or request is reduced to counts and route templates before the model sees it |
 | `health` | Real health check of a service and its key versions | no | - |
 | `service_logs` | Last lines of a service log | no | registered services only; redacted |
-| `prepare_rotation` | Create the next key version (enable the idle identity) | yes | needs valid signed evidence for the **current** version; not superuser; one credential at a time; max 3 rotations/hour |
+| `prepare_rotation` | Create the next key version (enable the idle identity) | yes | needs valid signed evidence for the **current** version; not superuser, not a decoy; one credential at a time; max 3 rotations/hour |
 | `roll_consumer` | Move one service to the new key, soak-test it, roll back automatically on failure | yes | rotation must be prepared; service must really use the credential |
 | `rollback_consumer` | Move one service back to the old key | yes | rotation must be prepared |
 | `revoke` | Revoke the old key and prove it is dead | **irreversible** | refused unless every service reports the new version **and** no session from our services remains on the old identity; an unreachable service or a hidden address blocks; an outsider's session does not (the revoke cuts it off) |
@@ -50,6 +59,7 @@ revoke; pausing or killing at any step before revoke leaves every service workin
 | `file_incident` | Write an incident to the tracker; code appends the facts from the audit log (timeline, severity `breach` or `exposure`, outsiders, time to revoke) and pages on-call on a breach | yes | egress filter: no secret values or patterns; codes and links from untrusted sources are stripped |
 | `notify_owner` | Message the owning team (sandbox chat) | yes | egress filter; messages are signed "Halflife, automated" |
 | `escalate` | Page the on-call human; stops all action on that credential | yes | egress filter |
+| `propose_fix` | Propose the change that stops the same leak happening again: code writes the patch from fixed rules (remove a CI job's environment dump, load a committed key at deploy time, stop a workflow printing a credential it was given as an input) on a branch, or a pull request on GitHub. Never merges | yes | only for a source with signed evidence of a leak (`fix.needs_evidence`); a file and line taken from a report must be a tracked file holding the exact leaked value, or there is no fix |
 
 There is **no** shell tool, no git tool, no database-write tool and no tool that can read a secret value.
 The agent's database role (`rotator`) can only manage the two orders identities and end their sessions
@@ -107,4 +117,9 @@ Replay mode needs no key at all.
 | `src/halflife/api.py`, `config.py` | The HTTP API v1 (findings in; incidents, keys, escalations, STOP, metrics out); `halflife.toml` loading |
 | `src/halflife/hostile.py`, `sweep.py`, `judge.py` | The model replaced by an adversary; STOP after every event of a rotation; one command that runs every no-key check |
 | `src/halflife/ingest.py` | gitleaks / trufflehog report parsing |
-| `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `judge`, `hostile`, `sweep`, `replay`, `stop` |
+| `src/halflife/payments.py` | The sandbox's payment provider: API keys kept as hashes, two key slots, a request log (the third kind of credential) |
+| `src/halflife/orders.py`, `decoys.py` | Rotation orders (Rotate now, schedules); decoy keys: the bait, the alarm and the cut-off done by code |
+| `src/halflife/fixes.py`, `github.py` | Fixes written by code from fixed rules, on a branch in the company repository or as a GitHub pull request; GitHub Actions logs in, log deletion as the scrub |
+| `src/halflife/ledger.py` | The since-launch ledger: every incident and planned rotation, hash-chained, kept across sandbox resets |
+| `src/halflife/doctor.py`, `mcp_server.py` | `halflife doctor` (read-only system check and inventory drift); `halflife mcp`, the tools for an IDE's agent over the HTTP API |
+| `src/halflife/cli.py` | `demo`, `watch`, `chaos`, `resolve`, `ingest`, `eval`, `judge`, `hostile`, `sweep`, `replay`, `export`, `doctor`, `mcp`, `stop` |
