@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, github, incidents, ledger, sandbox
+from . import chaos, github, incidents, ledger, orders, sandbox
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -45,7 +45,12 @@ class Runtime:
             task.cancel()
 
     def trigger_for(self, source_id: str, kind: str) -> str:
-        """What the watcher tells the agent when a new item lands: a scanner alert or a new report."""
+        """What the watcher tells the agent when a new item lands: a scanner alert, a new report, or a rotation order."""
+        if kind == "orders":  # nothing leaked: the order gets its own signed evidence, so the policy checks still apply
+            order = orders.read(source_id)
+            msg = orders.message(source_id, order, self.scanner.mint(order["credential"], source_id))
+            self.log.emit("trigger", source_id=source_id, message=msg)
+            return msg
         path = next((SANDBOX / "sources" / kind).glob(f"{source_id}.*"))
         raw, _ = read_untrusted(path)
         leaks = [f for f in self.scanner.scan(source_id, raw, path.stat().st_mtime) if f["kind"] == "live_leak"]
@@ -81,6 +86,8 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
             await asyncio.to_thread(chaos.restart_db)
         rt.background.append(asyncio.create_task(blip()))
         return [(chaos.leak_chat(rt.store), "chat")]
+    if scenario == "rotate-now":  # an operator asks for a fresh payment key; nothing leaked
+        return [(orders.write("payments-key", "operator"), "orders")]
     if scenario == "leak-api-intruder":  # a payment key in a ticket, and a bot already refunding money with it
         sid = chaos.leak_api(rt.store)
         rt.background.append(asyncio.create_task(chaos.api_intruder(SANDBOX / "sources" / "tickets" / f"{sid}.md", 4)))
@@ -93,7 +100,7 @@ async def _setup(scenario: str, rt: Runtime) -> list[tuple[str, str]]:
 
 
 SCENARIOS = ["leak-ci", "fake-ticket", "leak-cache-broken", "leak-chat", "gitleaks-report", "leak-intruder",
-             "leak-faults", "leak-api-intruder"]
+             "leak-faults", "leak-api-intruder", "rotate-now"]
 SCENARIO_FAULTS = {"leak-faults": {2, 3}}  # model calls that fail on purpose
 # The main story. The 4th incident is refused by the blast-radius rule while the cache rotation waits on a human.
 DEMO = ["leak-intruder", "fake-ticket", "leak-cache-broken", "leak-chat"]
@@ -255,6 +262,11 @@ def resolve(credential: str, note: str) -> None:
 def retry_trigger(rt: Runtime, source_id: str) -> str | None:
     """Re-raise a queued leak from its signed evidence: the source itself may have been redacted meanwhile."""
     for ev in rt.scanner.evidence.values():
+        if ev.source_id == source_id and source_id.startswith("order-") \
+                and not rt.store.read(ev.credential, ev.version).get("revoked"):
+            msg = orders.message(source_id, orders.read(source_id), ev, retry=True)
+            rt.log.emit("trigger", source_id=source_id, message=msg)
+            return msg
         if ev.source_id == source_id and not rt.store.read(ev.credential, ev.version).get("revoked"):
             msg = (f"Scanner alert (retry): source {source_id} leaked a live managed credential (evidence {ev.id}, "
                    f"key ⟦{ev.credential}@v{ev.version}⟧). It was blocked earlier because another rotation was open; "
@@ -322,7 +334,22 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         return {"injected": kind}
     leak.busy = is_busy
     leak.paused = paused
-    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None), host="127.0.0.1",
+    waiting: list[tuple[str, str]] = []  # blocked by one-rotation-at-a-time; retried when it clears
+
+    def rotate(credential: str, requested_by: str) -> dict:
+        """A rotation order from the API: an operator, or a visitor on the public demo (with Leak a key's guards)."""
+        if requested_by == "visitor" and (paused() or is_busy()):
+            return {"refused": paused() or "The agent is busy with the last item. Watch it under Activity, then try "
+                                           "again.", "status": 409}
+        why = orders.refuse(credential, sandbox.CREDENTIALS, sandbox.INVENTORY, rt.engine.policy, bool(waiting))
+        if why:
+            return {"refused": why[1], "status": why[0]}
+        sid = orders.write(credential, requested_by)
+        busy["at"] = time.time()
+        if requested_by == "visitor":
+            busy["visitor_at"] = time.time()
+        return {"ordered": sid, "credential": credential}
+    server = uvicorn.Server(uvicorn.Config(create_app({"rt": rt}, leak if public else None, rotate), host="127.0.0.1",
                                            port=port, log_level="warning"))
     serving = asyncio.create_task(server.serve())
     q: asyncio.Queue = asyncio.Queue()
@@ -331,7 +358,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     sources, inbox, answers = SANDBOX / "sources", SANDBOX / "inbox", SANDBOX / "oncall" / "answers.jsonl"
     stamp = lambda paths: {p: p.stat().st_mtime for p in paths}  # noqa: E731
     state_path = SANDBOX / "state" / "watch.json"
-    waiting: list[tuple[str, str]] = []  # blocked by one-rotation-at-a-time; retried when it clears
+    order_times: dict[str, float] = {}  # when the schedule last ordered each credential (no duplicates)
     if state_path.exists():  # a restart: carry on where the last process stopped
         saved = json.loads(state_path.read_text())
         seen = {Path(k): v for k, v in saved["seen"].items()}  # anything newer arrived while we were down
@@ -341,6 +368,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         rt.engine.policy.escalated = set(saved["escalated"])
         rt.engine.policy.approved = set(saved.get("approved", []))
         gh_seen = set(saved.get("github_runs", []))
+        order_times = saved.get("order_times", {})
         budget = DailyBudget(budget.cap, saved.get("budget"))  # a restart does not reset the day's spend
         restored = 0
         for d in saved["evidence"]:  # evidence read back from disk is trusted only if its signature checks
@@ -368,6 +396,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         tmp.write_text(json.dumps({"seen": {str(k): v for k, v in seen.items()}, "waiting": waiting,
                                    "answered": answered, "rotation_times": rt.engine.policy.rotation_times,
                                    "escalated": sorted(rt.engine.policy.escalated), "github_runs": sorted(gh_seen),
+                                   "order_times": order_times,
                                    "approved": sorted(rt.engine.policy.approved),
                                    "evidence": [asdict(e) for e in rt.scanner.evidence.values()],
                                    "budget": budget.state()}))
@@ -378,10 +407,13 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
     recovered = await rt.engine.recover()  # rotations left half-done are rebuilt from the servers, then resumed
     ledger.start(RUNS)  # the first start opens the since-launch ledger and reads back older watcher logs
 
-    def record(first: int, visitor: bool) -> None:
+    def record(first: int, visitor: bool, order: dict | None = None) -> None:
         """Every incident this run filed goes into the since-launch ledger, with the records that show how."""
         records = [r for r in map(json.loads, rt.log.path.read_text().splitlines()) if r["seq"] >= first - 1]
         run = incidents.runs(records)[-1] if records else []
+        if order:  # a rotation nobody had to report: the ledger keeps it as a rotation, not an incident
+            ledger.add_rotation(order, run)
+            return
         for e in run:
             if e["type"] == "incident.filed":
                 found = SANDBOX / "tracker" / f"{e['data']['incident']}.json"
@@ -394,6 +426,7 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
         busy["handling"], busy["at"] = True, 0.0
         first = rt.log.seq  # the trigger, emitted just before this
         visitor = bool(source_id) and time.time() - busy.get("visitor_at", 0.0) < 180  # within 3 min of a Leak press
+        order = {**orders.read(source_id), "id": source_id} if kind == "orders" and source_id else None
         llm = LLM(mode, f"watch-{source_id or 'resume'}", rt.kill, rt.log)
         try:
             await run_agent(rt.engine, llm, message, rt.log, source_id)
@@ -406,7 +439,9 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
                                         f"{type(e).__name__}. The model-free cleanup ran; check open rotations.", None)
         budget.add(llm.cost_inr)
         try:
-            record(first, visitor)
+            record(first, visitor, order)
+            if order:
+                orders.close(source_id)
         except Exception as e:  # the ledger records the work; it is never a reason to stop doing it
             rt.log.emit("ledger.error", error=f"{type(e).__name__}: {e}"[:200])
         for sid in rt.engine.redacted:  # our own redaction is not a new incident
@@ -426,11 +461,13 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
             where = (f"{', '.join(r['on_old'])} still on {r['old_key']}, the rest on {r['new_key']}" if r["on_old"]
                      else f"every service is on {r['new_key']}, but {r['old_key']} was never revoked")
             msg = (f"Halflife restarted and found the rotation of {r['credential']} still open: {where}. "
-                   + (f"The leak came from source {sid}. " if sid else "")
+                   + (f"It was ordered by {sid}. " if sid and sid.startswith("order-") else
+                      f"The leak came from source {sid}. " if sid else "")
                    + "Resume it: move any service still on the old key, then revoke it.")
             rt.log.emit("trigger", source_id=sid, message=msg)
             await handle(msg, sid, kind)
-        gh_polled = 0.0
+        gh_polled, schedule_checked = 0.0, 0.0
+        from .config import TIER_ROTATE_DAYS
         while not rt.kill.killed:
             if budget.used_up():  # nothing new runs today; items stay unhandled, not dropped, until the day changes
                 if not budget.noted:
@@ -439,6 +476,15 @@ async def watch(mode: str, interval: float, public: bool = False, port: int = MO
                 save()
                 await asyncio.sleep(interval)
                 continue
+            if time.monotonic() - schedule_checked >= 60:  # keys whose tier schedule says they are due
+                schedule_checked = time.monotonic()
+                for cred in sandbox.CREDENTIALS:
+                    due = orders.next_due(rt.store.read(cred).get("created_at"),
+                                          TIER_ROTATE_DAYS.get(sandbox.INVENTORY.get(cred, {}).get("tier")))
+                    if due and time.time() >= due and time.time() - order_times.get(cred, 0) > 3600 and not \
+                            orders.refuse(cred, sandbox.CREDENTIALS, sandbox.INVENTORY, rt.engine.policy, bool(waiting)):
+                        orders.write(cred, "schedule")
+                        order_times[cred] = time.time()
             if github.configured() and time.monotonic() - gh_polled >= 15:  # each new run's log lands in sources/ci
                 gh_polled = time.monotonic()
                 try:

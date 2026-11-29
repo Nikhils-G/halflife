@@ -30,6 +30,7 @@ from .events import RUNS, verify
 from .incidents import RUN_END, scorecard
 from .incidents import report as incident_report_md
 from .ingest import from_report
+from .orders import next_due
 from .ledger import entries as ledger_entries, summary as ledger_summary
 from .safety.policy import ACTION_TOOLS, RULES, WRITE_TOOLS
 from .secret_store import SANDBOX
@@ -186,6 +187,9 @@ class Credential(BaseModel):
     mode: str = Field("autonomous", description="How much Halflife may do alone for this tier: `plan` (files what it "
                       "would do, changes nothing), `supervised` (the revoke waits for on-call) or `autonomous`.",
                       examples=["autonomous"])
+    created_at: float | None = Field(None, description="When the current key was made (Unix seconds).")
+    rotate_every_days: float | None = Field(None, description="Its tier's schedule, if any.")
+    next_rotation_at: float | None = Field(None, description="When the schedule rotates it next (Unix seconds).")
 
 
 class Escalation(BaseModel):
@@ -232,6 +236,8 @@ class Session(BaseModel):
     demo_busy: bool = Field(description="The public demo is handling an incident: Leak a key will be refused.")
     demo_paused: str | None = Field(None, description="Why the public demo takes no new incident right now "
                                                       "(stopped, or the day's model budget is used up), in words.")
+    can_rotate: bool = Field(False, description="Rotate now is offered: to the operator, and to visitors of the "
+                                                "public demo with the same guards as Leak a key.")
 
 
 class Overview(BaseModel):
@@ -370,6 +376,9 @@ def _authorize(request: Request, body: bytes, public: bool, token_only: bool) ->
 
 class LedgerEntry(BaseModel):
     n: int = Field(description="Position in the ledger (the record's sequence number).", examples=[12])
+    kind: str = Field("incident", description="`incident` (a leak handled), or `rotation` (a key rotated on request or "
+                                              "on schedule; nothing leaked).")
+    key: str | None = Field(None, description="For a rotation: the key it revoked.")
     at: float | None = Field(description="When the incident was filed (Unix seconds).")
     trigger: str = Field(description="`visitor` (handled within 3 minutes of a Leak a key press on the public demo), "
                                      "`scheduled`, `operator`, or `before the ledger` (read back from older logs).")
@@ -395,6 +404,8 @@ class LedgerSummary(BaseModel):
     spend_inr: float
     last_at: float | None
     by_trigger: dict[str, int]
+    rotations: int = Field(0, description="Keys rotated on request or on schedule (nothing leaked).")
+    rotations_proven_dead: int = 0
     chain_ok: bool = Field(description="Every ledger record hashes the one before it.")
     chain_detail: str
 
@@ -406,6 +417,21 @@ class Ledger(BaseModel):
 
 LEDGER_FIELDS = ("trigger", "incident", "source", "severity", "credential", "seconds_to_revoke", "proved_dead",
                  "policy_blocks", "human_touches", "cost_inr")
+
+
+def _ledger_row(r: dict) -> dict:
+    d = r["data"]
+    if r["type"] == "rotation.closed":
+        return {"kind": "rotation", "at": d.get("at"), "trigger": d.get("trigger") or "operator", "incident": None,
+                "source": d.get("order"), "severity": None, "credential": d.get("credential"), "key": d.get("key"),
+                "seconds_to_revoke": d.get("seconds"), "proved_dead": d.get("proved_dead"), "policy_blocks": 0,
+                "human_touches": d.get("human_touches") or 0, "cost_inr": d.get("cost_inr") or 0.0}
+    return {"kind": "incident", "at": d.get("filed_at"), **{k: d.get(k) for k in LEDGER_FIELDS}}
+
+
+class Ordered(BaseModel):
+    ordered: str = Field(description="The order's id: it shows up in Activity like any other item.", examples=["order-3"])
+    credential: str = Field(examples=["payments-key"])
 
 
 def _incident_events(d: dict) -> list[dict]:
@@ -421,7 +447,7 @@ def _incident_events(d: dict) -> list[dict]:
     return out
 
 
-def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list[APIRouter]:
+def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None, rotate=None) -> list[APIRouter]:
     """The /v1 API and the ops endpoints. stop() pulls the kill switch; busy() says the public demo is occupied."""
     api, ops = APIRouter(prefix="/v1"), APIRouter()
     http = httpx.AsyncClient(timeout=3)
@@ -431,7 +457,8 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         """Which actions exist for whoever is looking: the dashboard shows only what will work."""
         return {"public": public, "can_stop": not public, "can_answer": not public, "can_leak": public,
                 "needs_token": not public and bool(os.environ.get("HALFLIFE_API_TOKEN")),
-                "demo_busy": bool(busy and busy()), "demo_paused": (paused() or None) if paused else None}
+                "demo_busy": bool(busy and busy()), "demo_paused": (paused() or None) if paused else None,
+                "can_rotate": rotate is not None}
 
     @api.get("/overview", response_model=Overview, tags=["Incidents"], summary="The numbers at a glance")
     async def overview() -> dict:
@@ -538,16 +565,35 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         return PlainTextResponse(incident_report_md(d, _incident_events(d)), media_type="text/markdown; charset=utf-8",
                                  headers={"Content-Disposition": f'attachment; filename="{incident_id}.md"'})
 
+    @api.post("/credentials/{credential}/rotate", status_code=202, response_model=Ordered, tags=["Credentials"],
+              summary="Rotate a key now", responses={404: {"description": "Not a credential Halflife rotates"},
+                                                     409: {"description": "Not now: the reason says why"}})
+    async def rotate_now(credential: str, request: Request) -> dict:
+        """Rotate a credential although nothing leaked: a new key, every service moved and health-checked, the old
+        key revoked and proven dead, no incident. It becomes an order the watcher hands to the agent.
+
+        Refused while another rotation is open or queued, while one is already ordered, or when the last hour's
+        rotations would leave no room under the hourly limit for a real leak. The operator token is needed, except
+        on the public demo, where visitors may press it with the same guards as Leak a key."""
+        if rotate is None:
+            raise HTTPException(404, "rotation orders need the watcher (halflife watch)")
+        if not public:
+            _authorize(request, await request.body(), public, token_only=True)
+        out = rotate(credential, "visitor" if public else "operator")
+        if "refused" in out:
+            raise HTTPException(out.get("status", 409), out["refused"])
+        return out
+
     @api.get("/ledger", response_model=Ledger, tags=["Incidents"], summary="Every incident since launch")
     async def ledger(limit: int = 50, before: int | None = None) -> dict:
         """Every incident the watcher finished since it was first started, newest first, kept across sandbox resets
         in a hash-chained ledger, with totals. `before` pages back (a ledger position), `limit` 1 to 500."""
         root = SANDBOX / "ledger"
         records = ledger_entries(root)
-        closed = [r for r in records if r["type"] == "incident.closed" and (before is None or r["seq"] < before)]
-        rows = [{"n": r["seq"], "at": r["data"].get("filed_at"), **{k: r["data"].get(k) for k in LEDGER_FIELDS},
-                 "trace": (root / "traces" / str(r["data"].get("trace"))).exists()}
-                for r in reversed(closed)][:max(1, min(limit, 500))]
+        kept = [r for r in records if r["type"] in ("incident.closed", "rotation.closed")
+                and (before is None or r["seq"] < before)]
+        rows = [{"n": r["seq"], **_ledger_row(r), "trace": (root / "traces" / str(r["data"].get("trace"))).exists()}
+                for r in reversed(kept)][:max(1, min(limit, 500))]
         return {"summary": ledger_summary(records, root), "incidents": rows}
 
     @api.get("/ledger/{n}/trace", response_class=PlainTextResponse, tags=["Incidents"],
@@ -703,14 +749,17 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         rotation is running or waiting for a human."""
         rt = rt_holder["rt"]
         out = []
+        from .config import TIER_ROTATE_DAYS
         for cred in sandbox.CREDENTIALS:
             cur, info = rt.store.current_version(cred), sandbox.INVENTORY.get(cred, {})
+            created, every = rt.store.read(cred, cur).get("created_at"), TIER_ROTATE_DAYS.get(info.get("tier"))
             out.append({"credential": cred, "owner": info.get("owner"), "tier": info.get("tier"),
                         "current_key": f"{cred}@v{cur}",
                         "versions": [{"key": f"{cred}@v{v}", "revoked": bool(rt.store.read(cred, v).get("revoked"))}
                                      for v in range(1, cur + 1)],
                         "rotating": cred in rt.engine.policy.active,
-                        "waiting_for_human": cred in rt.engine.policy.escalated, "mode": info.get("mode", "autonomous")})
+                        "waiting_for_human": cred in rt.engine.policy.escalated, "mode": info.get("mode", "autonomous"),
+                        "created_at": created, "rotate_every_days": every, "next_rotation_at": next_due(created, every)})
         return out
 
     @api.get("/escalations", response_model=list[Escalation], tags=["On-call"], summary="List escalations")
@@ -802,9 +851,9 @@ REFERENCE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   showToolbar: 'never', agent: {disabled: true}})</script></body></html>"""
 
 
-def install(app: FastAPI, rt_holder: dict, public: bool, stop, busy=None, paused=None) -> None:
+def install(app: FastAPI, rt_holder: dict, public: bool, stop, busy=None, paused=None, rotate=None) -> None:
     """Mount the API on the dashboard's app, publish its OpenAPI document and the reference page at /docs."""
-    for r in routers(rt_holder, public, stop, busy, paused):
+    for r in routers(rt_holder, public, stop, busy, paused, rotate):
         app.include_router(r)
 
     @app.exception_handler(RequestValidationError)

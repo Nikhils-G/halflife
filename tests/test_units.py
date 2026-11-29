@@ -416,7 +416,7 @@ def test_public_demo_gives_visitors_a_leak_button_and_no_stop():
     assert public.post("/leak").json() == {"injected": "leak-chat"} and pressed == [1]
     assert public.get("/v1/session").json() | {"demo_busy": False} == {
         "public": True, "can_leak": True, "can_stop": False, "can_answer": False, "needs_token": False, "demo_busy": False,
-        "demo_paused": None}
+        "demo_paused": None, "can_rotate": False}
     assert TestClient(create_app({"rt": None})).post("/leak").status_code == 404  # no leak button outside the demo
 
 
@@ -663,6 +663,7 @@ def test_api_reference_documents_every_endpoint_with_auth(tmp_path):
                                   "/v1/escalations/{credential}/answer", "/v1/stop", "/v1/integrations", "/healthz",
                                   "/metrics", "/stream", "/v1/ledger", "/v1/ledger/{n}/trace",
                                   "/v1/incidents/{incident_id}/report.md", "/v1/agent", "/v1/doctor", "/v1/drift",
+                                  "/v1/credentials/{credential}/rotate",
                                   "/badge.svg"}  # the dashboard's own
     # endpoints are not part of the API
     assert set(spec["components"]["securitySchemes"]) == {"bearerToken", "webhookSignature"}
@@ -732,7 +733,7 @@ def _watcher(tmp_path, monkeypatch, public=False):
 def test_api_session_tells_the_dashboard_what_this_visitor_may_do(tmp_path, monkeypatch):
     local = _watcher(tmp_path / "a", monkeypatch).get("/v1/session").json()
     assert local == {"public": False, "can_stop": True, "can_answer": True, "can_leak": False, "needs_token": False,
-                     "demo_busy": False, "demo_paused": None}
+                     "demo_busy": False, "demo_paused": None, "can_rotate": False}
     demo = _watcher(tmp_path / "b", monkeypatch, public=True).get("/v1/session").json()
     assert demo["can_leak"] and demo["demo_busy"] and not demo["can_stop"] and not demo["can_answer"]
 
@@ -1184,3 +1185,86 @@ def test_github_fix_opens_one_pull_request_and_never_merges(monkeypatch):
     assert out["proposed"] and out["pr"] == 3 and out["merged"] is False and out["files"] == [".github/workflows/leak.yml"]
     assert "inputs.database_url" not in files["halflife/fix-gh-77"]
     assert not any("merge" in path for _, path in calls)  # never merges
+
+
+# ---------------------------------------------------------------- rotation orders (Rotate now, schedules)
+def test_rotation_orders_are_refused_when_they_could_starve_a_real_leak(tmp_path, monkeypatch):
+    import time as t
+
+    from halflife import orders
+
+    monkeypatch.setattr(orders, "FOLDER", tmp_path / "orders")
+    creds = {"orders-db": ("postgres", ("a", "b")), "payments-key": ("payments", ("pa", "pb"))}
+    inv = {"orders-db": {"tier": "app"}, "payments-key": {"tier": "app"}, "postgres-superuser": {"tier": "superuser"}}
+    pol = policy()
+    assert orders.refuse("orders-db", creds, inv, pol, queued=False) is None
+    assert orders.refuse("postgres-superuser", creds, inv, pol, queued=False)[0] == 404
+    assert orders.refuse("orders-db", creds, {**inv, "orders-db": {"tier": "app", "mode": "plan"}}, pol, False)[0] == 409
+    assert orders.refuse("orders-db", creds, inv, pol, queued=True)[0] == 409  # something else is waiting its turn
+    sid = orders.write("orders-db", "operator")
+    assert orders.refuse("orders-db", creds, inv, pol, queued=False)[1].startswith("a rotation of orders-db is already")
+    before = (orders.FOLDER / f"{sid}.json").stat().st_mtime_ns
+    orders.close(sid)
+    assert orders.read(sid)["state"] == "done" and (orders.FOLDER / f"{sid}.json").stat().st_mtime_ns == before
+    pol.rotation_times = [t.time() - 60, t.time() - 30]  # 2 of the hourly 3 used: keep the last one for a leak
+    assert "kept for a real leak" in orders.refuse("payments-key", creds, inv, pol, queued=False)[1]
+    pol.rotation_times, pol.active = [], {"orders-db": {}}
+    assert orders.refuse("payments-key", creds, inv, pol, queued=False)[1].startswith("another rotation is open")
+
+
+def test_an_order_gets_signed_evidence_and_is_never_worded_as_a_leak(tmp_path, monkeypatch):
+    from halflife import orders
+    from halflife.scanner import Scanner
+
+    monkeypatch.setattr(orders, "FOLDER", tmp_path / "orders")
+    store = type("S", (), {"current_version": lambda self, c: 3})()
+    sc = Scanner(store, b"k" * 32, ["payments-key"])
+    sid = orders.write("payments-key", "schedule")
+    ev = sc.mint("payments-key", sid)
+    assert sc.valid(ev.id) is ev and ev.version == 3 and sc.mint("payments-key", sid) is ev  # one record per order
+    store.current_version = lambda c: 4  # rotated: the same order raised again still cites the key it was for
+    assert sc.mint("payments-key", sid) is ev
+    msg = orders.message(sid, orders.read(sid), ev)
+    assert msg.startswith(f"Rotation order {sid} (scheduled)") and "Scanner alert" not in msg and ev.id in msg
+    assert orders.next_due(1000.0, 30) == 1000.0 + 30 * 86400 and orders.next_due(1000.0, None) is None
+
+
+def test_the_ledger_keeps_rotations_apart_from_incidents(tmp_path):
+    from halflife import ledger
+
+    run = [{"seq": 1, "ts": 10.0, "type": "trigger", "data": {"source_id": "order-1"}, "hash": "h1"},
+           {"seq": 2, "ts": 31.0, "type": "tool.done", "data": {"tool": "revoke", "result": {
+               "revoked": True, "key": "payments-key@v1", "proved_dead": True}}, "hash": "h2"}]
+    ledger.add({"id": "INC-001", "filed_at": 5.0, "proved_dead": True}, run, "visitor", tmp_path)
+    ledger.add_rotation({"id": "order-1", "credential": "payments-key", "requested_by": "schedule"}, run, tmp_path)
+    assert ledger.add_rotation({"id": "order-2"}, run[:1], tmp_path) is None  # refused or unfinished: nothing to keep
+    s = ledger.summary(ledger.entries(tmp_path), tmp_path)
+    assert (s["incidents"], s["rotations"], s["rotations_proven_dead"]) == (1, 1, 1)
+    rot = [r for r in ledger.entries(tmp_path) if r["type"] == "rotation.closed"][0]["data"]
+    assert (rot["seconds"], rot["key"], rot["trigger"]) == (21, "payments-key@v1", "schedule")
+
+
+def test_rotate_now_needs_the_operator_on_a_private_install_and_says_why_when_refused(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from halflife.monitor import create_app
+
+    asked = []
+
+    def rotate(credential, requested_by):
+        asked.append((credential, requested_by))
+        return {"refused": "another rotation is open or waiting: one credential at a time", "status": 409} \
+            if credential == "orders-db" else {"ordered": "order-1", "credential": credential}
+
+    private = TestClient(create_app({"rt": None}, rotate=rotate))
+    assert private.post("/v1/credentials/payments-key/rotate").status_code == 401  # another web page can't press it
+    ours = {"X-Halflife-Client": "dashboard"}
+    assert private.post("/v1/credentials/payments-key/rotate", headers=ours).json() == {"ordered": "order-1",
+                                                                                      "credential": "payments-key"}
+    refused = private.post("/v1/credentials/orders-db/rotate", headers=ours)
+    assert refused.status_code == 409 and refused.json()["detail"].startswith("another rotation is open")
+    demo = TestClient(create_app({"rt": None}, leak=lambda: {}, rotate=rotate))
+    assert demo.get("/v1/session").json()["can_rotate"] is True
+    assert demo.post("/v1/credentials/payments-key/rotate").status_code == 202  # visitors, with the demo's guards
+    assert asked[-1] == ("payments-key", "visitor") and asked[0] == ("payments-key", "operator")
+    assert TestClient(create_app({"rt": None})).post("/v1/credentials/x/rotate", headers=ours).status_code == 404

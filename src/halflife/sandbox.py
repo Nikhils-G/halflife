@@ -84,7 +84,8 @@ def reset() -> dict:
                                                if engine == "payments"})
     store = SecretStore()
     for name, (_, pair) in CREDENTIALS.items():
-        store.add_version(name, {"credential": name, "version": 1, "identity": pair[0], "password": first[name]})
+        store.add_version(name, {"credential": name, "version": 1, "identity": pair[0], "password": first[name],
+                                 "created_at": time.time()})
         store.set_current(name, 1)
     (boot / "rotators.json").write_text(json.dumps(rotators))
     (boot / "evidence_key").write_text(secrets.token_hex(32))

@@ -36,6 +36,27 @@ def add(inc: dict, events: list[dict], trigger: str, root: Path = LEDGER) -> dic
                     cost_inr=score["cost_inr"], trace=name, trace_head=events[-1].get("hash") if events else None)
 
 
+def add_rotation(order: dict, events: list[dict], root: Path = LEDGER) -> dict | None:
+    """A finished rotation order: nothing leaked, so it is kept apart from the incidents and their figures."""
+    revoke = next((e for e in events if e["type"] == "tool.done" and e["data"].get("tool") == "revoke"
+                   and (e["data"].get("result") or {}).get("revoked")), None)
+    if revoke is None:
+        return None  # refused or unfinished: there is nothing to keep
+    traces = root / "traces"
+    traces.mkdir(parents=True, exist_ok=True)
+    log = EventLog("ledger", root=root)
+    name = f"{log.seq + 1:05d}-{order.get('id', 'order')}.jsonl"
+    (traces / name).write_text("".join(json.dumps(e, sort_keys=True) + "\n" for e in events))
+    for old in sorted(traces.glob("*.jsonl"))[:-KEEP_TRACES]:
+        old.unlink()
+    start = next((e["ts"] for e in events if e["type"] == "trigger"), revoke["ts"])
+    r, score = revoke["data"]["result"], incidents.scorecard(events)
+    return log.emit("rotation.closed", order=order.get("id"), at=revoke["ts"], trigger=order.get("requested_by"),
+                    credential=order.get("credential"), key=r.get("key"), seconds=round(revoke["ts"] - start),
+                    proved_dead=r.get("proved_dead"), human_touches=score["human_touches"], cost_inr=score["cost_inr"],
+                    trace=name, trace_head=events[-1].get("hash") if events else None)
+
+
 def start(runs: Path, root: Path = LEDGER) -> int:
     """First start only: open the ledger and fill it from the watcher logs already on disk. Returns records added."""
     if (root / "ledger.jsonl").exists():
@@ -63,6 +84,7 @@ def entries(root: Path = LEDGER) -> list[dict]:
 
 def summary(records: list[dict], root: Path = LEDGER) -> dict:
     closed = [r["data"] for r in records if r["type"] == "incident.closed"]
+    rotated = [r["data"] for r in records if r["type"] == "rotation.closed"]
     secs = [d["seconds_to_revoke"] for d in closed if d.get("seconds_to_revoke") is not None]
     times = [d["filed_at"] for d in closed if d.get("filed_at")] + [r["ts"] for r in records if r["type"] == "ledger.start"]
     path = root / "ledger.jsonl"
@@ -72,8 +94,10 @@ def summary(records: list[dict], root: Path = LEDGER) -> dict:
             "keys_revoked_and_proven_dead": sum(1 for d in closed if d.get("proved_dead") is True),
             "median_seconds_to_revoke": statistics.median(secs) if secs else None,
             "policy_blocks": sum(d.get("policy_blocks") or 0 for d in closed),
-            "human_touches": sum(d.get("human_touches") or 0 for d in closed),
-            "spend_inr": round(sum(d.get("cost_inr") or 0 for d in closed), 2),
+            "human_touches": sum(d.get("human_touches") or 0 for d in closed + rotated),
+            "spend_inr": round(sum(d.get("cost_inr") or 0 for d in closed + rotated), 2),
+            "rotations": len(rotated),
+            "rotations_proven_dead": sum(1 for d in rotated if d.get("proved_dead") is True),
             "last_at": max((d["filed_at"] for d in closed if d.get("filed_at")), default=None),
             "by_trigger": dict(Counter(d.get("trigger") for d in closed)),
             "chain_ok": ok, "chain_detail": detail}

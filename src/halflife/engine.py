@@ -137,10 +137,13 @@ class Engine:
         self.untrusted |= untrusted_tokens(raw)
         findings = self.scanner.scan(source_id, raw, path.stat().st_mtime)
         cited = {f.get("evidence_id") for f in findings}
+        order = path.parent.name == "orders"
         for ev in self.scanner.evidence.values():  # evidence outlives redaction: the key is live until revoked
             if ev.source_id == source_id and ev.id not in cited \
                     and not self.store.read(ev.credential, ev.version).get("revoked"):
-                findings.append({"kind": "live_leak", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
+                findings.append({"kind": "rotation_order", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
+                                 "source_id": source_id, "note": "a rotation was ordered; nothing leaked"} if order else
+                                {"kind": "live_leak", "evidence_id": ev.id, "key": f"{ev.credential}@v{ev.version}",
                                  "source_id": source_id, "note": "recorded before this source was redacted"})
         out = {"source_id": source_id, "kind": path.parent.name, "text": self.redact(raw)[-6000:],
                "scanner_findings": findings}
@@ -247,7 +250,7 @@ class Engine:
         password = await self.drivers[engine].enable(new_identity)
         new_version = old["version"] + 1
         self.store.add_version(credential, {"credential": credential, "version": new_version,
-                                            "identity": new_identity, "password": password})
+                                            "identity": new_identity, "password": password, "created_at": time.time()})
         self.store.set_current(credential, new_version)
         self.policy.active[credential] = {"old": old["version"], "new": new_version, "evidence": evidence_id}
         self.policy.rotation_times.append(time.time())
@@ -501,10 +504,17 @@ class Engine:
             return items
         plan = {c for c in self.policy.inventory if self.policy.mode(c) == "plan"}  # left as is on purpose: a plan
         # liveness comes from the evidence, not the text: a leak that was already scrubbed is still a live key
+        refused = {"blast_radius.one_at_a_time", "rate.max_rotations_per_hour"} & set(self.blocks)
         for ev in {e.credential: e for e in self.scanner.evidence.values()
                    if e.source_id == source_id and e.credential not in plan}.values():
             live = not self.store.read(ev.credential, ev.version).get("revoked")
-            if live and ev.credential not in self.escalations and ev.credential not in self.policy.active:
+            if not live or ev.credential in self.escalations or ev.credential in self.policy.active:
+                continue
+            if source_id.startswith("order-"):
+                if not refused:  # an order the policy refused waits for later; nothing for a human to do
+                    items.append(f"the ordered rotation of ⟦{ev.credential}@v{ev.version}⟧ is not done: the old key "
+                                 f"still works")
+            else:
                 items.append(f"⟦{ev.credential}@v{ev.version}⟧ leaked in {source_id} is still live: it was neither "
                              f"rotated nor escalated")
         for value, label in self.store.all_values().items():

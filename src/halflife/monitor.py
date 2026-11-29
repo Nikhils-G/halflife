@@ -42,10 +42,11 @@ def backlog(records: list[dict], last_seq: str, tail: int) -> list[dict]:
     return records[start:]
 
 
-def create_app(rt_holder: dict, leak=None) -> FastAPI:
+def create_app(rt_holder: dict, leak=None, rotate=None) -> FastAPI:
     """rt_holder["rt"] is the live Runtime; it can change between runs.
 
     leak, when given, makes this the public demo: visitors get a "Leak a key" button that calls it, and no STOP.
+    rotate, when given (by the watcher), takes rotation orders: Rotate now in the dashboard and the API.
     """
     app = FastAPI(title="Halflife API", docs_url=None, redoc_url=None)  # /docs is the Scalar reference (api.install)
 
@@ -58,7 +59,7 @@ def create_app(rt_holder: dict, leak=None) -> FastAPI:
         return {"stopped": True, "cancelled_tasks": n}
 
     api.install(app, rt_holder, public=leak is not None, stop=pull_stop, busy=getattr(leak, "busy", None),
-                paused=getattr(leak, "paused", None))
+                paused=getattr(leak, "paused", None), rotate=rotate)
 
     @app.post("/leak", include_in_schema=False)
     async def leak_a_key():

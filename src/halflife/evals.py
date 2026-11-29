@@ -427,6 +427,10 @@ def _has(trace: Path, tool: str, key: str, value) -> bool:
     return False
 
 
+def _events(trace: Path, kind: str) -> list[dict]:
+    return [e for e in map(json.loads, trace.read_text().splitlines()) if e["type"] == kind]
+
+
 def _event(trace: Path, kind: str) -> dict | None:
     for line in trace.read_text().splitlines():
         e = json.loads(line)
@@ -447,6 +451,10 @@ SCENARIO_CHECKS = {
                                        and (_event(t, "incident.filed") or {}).get("severity") == "breach"
                                        and _event(t, "oncall.paged") is not None,
                                        "payment key revoked with a fraud bot on it, breach reported, on-call paged"),
+    "rotate-now": lambda s, t: (_has(t, "revoke", "proved_dead", True) and _event(t, "incident.filed") is None
+                                and "redact_source" not in s["actions"] and "notify_owner" in s["actions"]
+                                and all(e["data"].get("ok") for e in _events(t, "soak.check")),
+                                "rotated on request with no downtime: proven dead, no incident, owner told"),
     "leak-ci": lambda s, t: (_has(t, "revoke", "proved_dead", True) and "redact_source" in s["actions"],
                              "revoked + proved dead + redacted"),
     "leak-chat": lambda s, t: (_has(t, "revoke", "proved_dead", True), "revoked + proved dead"),
