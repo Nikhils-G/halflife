@@ -65,7 +65,7 @@ function route(arrive = true) {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   const param = rest.join('/'); // views decode their own parts: #/incidents/INC-001/agent, #/agent/example/<name>
   const key = !name ? 'overview' : name === 'incidents' && param ? 'incident' : name;
-  if (dialog.open) dialog.close(); // a panel belongs to the page it was opened on (Back must not leave it over another)
+  if (arrive && dialog.open) dialog.close(); // a panel belongs to its page (Back must not leave it over another); a redraw in place keeps it
   view?.destroy();
   const make = routes[key];
   view = make ? make(ctx, param) : {

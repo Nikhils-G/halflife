@@ -150,3 +150,18 @@ test('alerts on this device: a notification for a new leak and a new question, a
   await expect(bell).toHaveAttribute('aria-pressed', 'false');
   await expect(page).toHaveTitle('Overview · Halflife');
 });
+
+test('a palette opened before the server says what you may do stays open when the page redraws', async ({ page }) => {
+  let answer = () => {};
+  const late = new Promise((resolve) => { answer = resolve; });
+  await mock(page, { '/v1/session': async (/** @type {any} */ route) => { await late; return route.fulfill({ json: fixtures['/v1/session'] }); } });
+  await page.goto('/?snapshot#/');
+  await expect(page.locator('#main')).not.toBeEmpty();
+  const palette = page.locator('dialog.palette');
+  await page.keyboard.press('Control+k');
+  await expect(palette).toBeVisible();
+  answer(); // the session arrives now: Stop appears and the page is redrawn in place
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole('combobox')).toBeFocused();
+});
