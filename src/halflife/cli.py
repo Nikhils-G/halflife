@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import chaos, github, sandbox
+from . import chaos, github, incidents, sandbox
 from .agent import LLM, run_agent
 from .engine import Engine, read_untrusted
 from .events import RUNS, EventLog, verify
@@ -486,8 +486,13 @@ def replay(run_id: str) -> None:
     path = Path(run_id) if run_id.endswith(".jsonl") else RUNS / f"{run_id}.jsonl"  # a run id or a trace file
     ok, n, why = verify(path)
     print(f"{path}: {n} records, {why}\n")
-    for line in path.read_text().splitlines():
-        _print_event(json.loads(line))
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    for e in events:
+        _print_event(e)
+    print("\n  Scorecard per run, counted from the audit log (the model never reports its own score):")
+    for run in incidents.runs(events):
+        source = next((e["data"].get("source_id") for e in run if e["type"] == "trigger"), None) or "resume"
+        print(f"  {source:>12}  {incidents.scorecard_line(incidents.scorecard(run))}")
     sys.exit(0 if ok else 1)
 
 

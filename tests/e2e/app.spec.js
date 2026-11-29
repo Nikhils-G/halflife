@@ -77,6 +77,15 @@ test('no button drops a person onto raw machine output', async ({ page }) => {
   await expect(page.getByText('Healthy, checked every 10 s')).toBeVisible();
 });
 
+test('the incident page shows the run counted from the audit log', async ({ page }) => {
+  await mock(page);
+  await page.goto('/?snapshot#/incidents/INC-001');
+  const score = page.locator('section[aria-labelledby="h-score"]');
+  await expect(score).toContainText('Run without a human');
+  await expect(score).toContainText('human touches');
+  await expect(score).toContainText('12');
+});
+
 test('an unknown address says so and offers a way back', async ({ page }) => {
   await mock(page);
   await page.goto('/?snapshot#/nowhere');

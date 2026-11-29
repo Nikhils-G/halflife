@@ -7,7 +7,7 @@ import { resource } from '../resource.js';
 import { bind, skeleton } from '../components/state.js';
 import { outcome, severity } from '../components/rows.js';
 import { exposureWindow } from '../components/window.js';
-import { clock, list, plural, when } from '../format.js';
+import { clock, list, money, plural, when } from '../format.js';
 
 /** @param {import('../main.js').Context} ctx @param {string} id */
 export function incident(ctx, id) {
@@ -49,6 +49,8 @@ export function incident(ctx, id) {
               : d.escalated ? 'not revoked: a human was asked first' : real ? 'not revoked yet' : 'nothing leaked, so nothing to revoke' })),
           win ? win.node : h('div', { class: 'muted', text: real ? 'No timing was recorded for this incident.' : 'No live key was exposed, so there is no exposure window.' })),
 
+        d.scorecard && scoreSection(d.scorecard),
+
         h('div', { class: 'split' },
           h('section', { class: 'section proof', 'aria-labelledby': 'h-proof' },
             h('header', null, h('h2', { id: 'h-proof', text: 'Remediation proof' }), h('span', { class: 'aside', text: 'from the audit log, when the incident was filed' })),
@@ -86,6 +88,20 @@ export function incident(ctx, id) {
         auditSection(d.id));
     },
   });
+
+  /** How the run went, counted from the audit log. @param {import('../types.js').Scorecard} sc */
+  function scoreSection(sc) {
+    /** @type {[number, string, string][]} */
+    const counts = [[sc.human_touches, 'human touch', 'human touches'], [sc.actions, 'action', 'actions'],
+      [sc.model_decisions, 'model decision', 'model decisions'], [sc.retries, 'retry', 'retries'],
+      [sc.fallbacks, 'model fallback', 'model fallbacks'], [sc.rollbacks, 'rollback', 'rollbacks'],
+      [sc.escalations, 'escalation', 'escalations'], [sc.policy_blocks, 'policy block', 'policy blocks']];
+    return h('section', { class: 'section', 'aria-labelledby': 'h-score' },
+      h('header', null, h('h2', { id: 'h-score', text: 'Run without a human' }),
+        h('span', { class: 'aside', text: 'counted from the audit log, never reported by the model' })),
+      h('div', { class: 'facts wrap' }, ...counts.map(([n, one, many]) => h('div', null, h('b', { class: 'num', text: String(n) }), h('span', { text: n === 1 ? one : many }))),
+        h('div', null, h('b', { class: 'num', text: money(sc.cost_inr) }), h('span', { text: 'model cost' }))));
+  }
 
   /** @param {string} incidentId */
   function auditSection(incidentId) {

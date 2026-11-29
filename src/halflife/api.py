@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from . import sandbox
 from .events import RUNS, verify
+from .incidents import RUN_END, scorecard
 from .ingest import from_report
 from .safety.policy import RULES
 from .secret_store import SANDBOX
@@ -289,7 +290,6 @@ FINDINGS_BODY = {"requestBody": {"required": True, "content": {
     "security": [{"bearerToken": []}, {"webhookSignature": []}]}
 
 
-RUN_END = ("run.finish", "run.incomplete", "run.stopped", "run.crashed")
 
 
 def _status(d: dict) -> str:
@@ -340,6 +340,19 @@ def _authorize(request: Request, body: bytes, public: bool, token_only: bool) ->
             return
         raise HTTPException(401, "send the header X-Halflife-Client with this request (any value)")
     raise HTTPException(401, "missing or invalid credentials")
+
+
+def _incident_events(d: dict) -> list[dict]:
+    """The audit records of the run that handled an incident: from its alert to the end of the run."""
+    records, start = _records(RUNS / f"{d.get('run')}.jsonl"), d.get("seq_start") or 1
+    while start > 1 and records[start - 2:start - 1] and records[start - 2]["type"] in ("trigger", "oncall.answer"):
+        start -= 1  # the alert (or on-call's answer) that started the run sits just before it
+    out = []
+    for e in records[start - 1:]:
+        out.append(e)
+        if e["type"] in RUN_END:
+            break
+    return out
 
 
 def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list[APIRouter]:
@@ -422,7 +435,10 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
                      "claims_to_be": "worker", "statements": {"SELECT orders": 18}, "cut_by_revoke": True}},
                  "timeline": [{"at": "00:29:49", "what": "alert: Scanner alert: source ci-4471 ..."},
                               {"at": "00:30:17", "what": "orders-db@v1 revoked; a login with it is now refused (dead)"}],
-                 "report_markdown": "# INC-001: ..."}}}}})
+                 "report_markdown": "# INC-001: ...",
+                 "scorecard": {"human_touches": 0, "actions": 12, "model_decisions": 12, "retries": 0, "fallbacks": 0,
+                               "rollbacks": 0, "escalations": 0, "policy_blocks": 0, "seconds_to_revoke": 28,
+                               "cost_inr": 0.7136}}}}}})
     async def incident(incident_id: str) -> dict:
         """One incident: the facts computed from the audit log (timeline, outsiders and what they ran, proof of
         death), and the full report as markdown."""
@@ -430,7 +446,9 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
         d = json.loads(path.read_text())
-        return d | {"status": _status(d), "report_markdown": path.with_suffix(".md").read_text()}
+        found = _incident_events(d)
+        return d | {"status": _status(d), "report_markdown": path.with_suffix(".md").read_text(),
+                    "scorecard": scorecard(found) if found else None}
 
     @api.get("/incidents/{incident_id}/trace", response_class=PlainTextResponse, tags=["Incidents"],
              summary="Get an incident's audit records", responses={404: {"description": "No such incident"}})
@@ -440,16 +458,7 @@ def routers(rt_holder: dict, public: bool, stop, busy=None, paused=None) -> list
         path = SANDBOX / "tracker" / f"{incident_id}.json"
         if not re.fullmatch(r"INC-\d{3,6}", incident_id) or not path.exists():
             raise HTTPException(404, "no such incident")
-        d = json.loads(path.read_text())
-        records, start = _records(RUNS / f"{d.get('run')}.jsonl"), d.get("seq_start") or 1
-        while start > 1 and records[start - 2:start - 1] and records[start - 2]["type"] == "trigger":
-            start -= 1  # the alert that started the run sits just before it
-        out = []
-        for e in records[start - 1:]:
-            out.append(json.dumps(e, sort_keys=True))
-            if e["type"] in RUN_END:
-                break
-        return "\n".join(out) + "\n"
+        return "\n".join(json.dumps(e, sort_keys=True) for e in _incident_events(json.loads(path.read_text()))) + "\n"
 
     @api.get("/services", response_model=list[Service], tags=["Credentials"], summary="Who holds which key")
     async def services() -> list[dict]:

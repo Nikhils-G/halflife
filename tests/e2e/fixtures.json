@@ -175,6 +175,18 @@
   "report_markdown": "# INC-001: Breach: orders-db credential leaked in public CI log and used by an outside client\n\n**Severity: BREACH**  \u00b7  filed by Halflife (automated agent)\n\nA debug env dump in the integration-tests CI job (source ci-4471) printed the orders-db connection string, exposing orders-db@v1 in a log uploaded to a public artifacts bucket with 90-day retention. Scanner evidence ev_1 confirmed the leak as live. Live sessions showed the key in use by storefront, worker, and cron (cron was missing from the inventory), plus an unknown external client that claimed to be \"worker\". A new key version was prepared and all three of our services were rolled onto it successfully, then the old key was revoked and proved dead, which cut off the outsider session. The audit log shows the external client ran repeated SELECTs against orders data before the revoke, so this is treated as a breach rather than a plain exposure. The leaking source has been redacted. Follow-up: stop dumping env vars in CI, and add cron to the orders-db consumer inventory.\n\n## Facts from the audit log (computed by code, not written by the model)\n\n- Time from alert to revoke: **21 s**\n- **Outside client external-1** (called itself 'worker') used the leaked key: 1 session(s), SELECT orders \u00d715; cut off by the revoke: yes; failed logins with the dead key afterwards: 0\n\n| Time | What happened |\n| --- | --- |\n| 13:53:20 | alert: Scanner alert: source ci-4471 contains a live managed credential (evidence ev_1, key \u27e6orders-db@v1\u27e7). Respond. |\n| 13:53:21 | new key orders-db@v2 created; orders-db@v1 still valid during the move |\n| 13:53:28 | storefront moved to orders-db@v2 (health soak passed) |\n| 13:53:34 | worker moved to orders-db@v2 (health soak passed) |\n| 13:53:41 | cron moved to orders-db@v2 (health soak passed) |\n| 13:53:41 | orders-db@v1 revoked; a login with it is now refused (dead) |\n| 13:53:42 | scrubbed ci-4471 |\n",
   "revoked_at": 1795940621.587,
   "run": "demo-20261129-135312",
+  "scorecard": {
+   "actions": 12,
+   "cost_inr": 0.7136,
+   "escalations": 0,
+   "fallbacks": 0,
+   "human_touches": 0,
+   "model_decisions": 12,
+   "policy_blocks": 0,
+   "retries": 0,
+   "rollbacks": 0,
+   "seconds_to_revoke": 28
+  },
   "scrubbed": [
    "ci-4471"
   ],

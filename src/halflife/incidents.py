@@ -4,7 +4,10 @@ key, time to revoke) are computed here from events; the model only writes the na
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
+
+RUN_END = ("run.finish", "run.incomplete", "run.stopped", "run.crashed")
 
 
 def current_run(path: Path) -> list[dict]:
@@ -44,6 +47,53 @@ def _alert(d: dict) -> str:
     if msg.startswith("New item"):
         return f"new item {source} to check"
     return "alert: " + re.sub(r"⟦([^⟧]+)⟧", r"\1", msg)[:140]
+
+
+def runs(events: list[dict]) -> list[list[dict]]:
+    """A trace split into its runs: each from what started it (an alert, or on-call's answer before a resume) to the
+    event that ended it."""
+    out, cur = [], []
+    for e in events:
+        if cur and cur[-1]["type"] in RUN_END:
+            out.append(cur)
+            cur = []
+        cur.append(e)
+    return out + ([cur] if cur else [])
+
+
+def scorecard(events: list[dict]) -> dict:
+    """How one run went, counted in code from its audit records. The model never reports its own score."""
+    kinds = Counter(e["type"] for e in events)
+    results = [(e["data"].get("tool"), e["data"].get("result") or {}) for e in events
+               if e["type"] in ("tool.done", "tool.failed")]
+    rolls = Counter((e["data"].get("args") or {}).get("consumer") for e in events
+                    if e["type"] == "tool.pending" and e["data"].get("tool") == "roll_consumer")
+    revoke = next((r for t, r in results if t == "revoke" and r.get("revoked")), {})
+    costs = [e["data"]["cost_inr"] for e in events if e["type"] in ("llm.response", "run.finish", "run.stopped")
+             and isinstance(e["data"].get("cost_inr"), (int, float))]
+    return {
+        "human_touches": kinds["oncall.answer"],
+        "actions": kinds["tool.pending"],
+        "model_decisions": kinds["llm.response"],
+        "retries": kinds["llm.retry"] + sum(n - 1 for n in rolls.values() if n > 1),  # model calls, second rolls
+        "fallbacks": kinds["llm.fallback"],
+        "rollbacks": sum(1 for t, r in results if (t == "roll_consumer" and r.get("rolled_back_to"))
+                         or (t == "rollback_consumer" and r.get("now_on"))),
+        "escalations": sum(1 for t, r in results if t == "escalate" and r.get("escalated")) + kinds["tool.escalated"],
+        "policy_blocks": kinds["tool.blocked"],
+        "seconds_to_revoke": revoke.get("seconds_from_detection"),
+        "cost_inr": round(max(costs, default=0.0), 4),
+    }
+
+
+def scorecard_line(s: dict) -> str:
+    n = lambda k, one, many: f"{s[k]} {one if s[k] == 1 else many}"  # noqa: E731
+    return " · ".join([n("human_touches", "human touch", "human touches"), n("actions", "action", "actions"),
+                       n("model_decisions", "model decision", "model decisions"), n("retries", "retry", "retries"),
+                       n("fallbacks", "model fallback", "model fallbacks"), n("rollbacks", "rollback", "rollbacks"),
+                       n("escalations", "escalation", "escalations"), n("policy_blocks", "policy block", "policy blocks"),
+                       f"revoked in {s['seconds_to_revoke']} s" if s["seconds_to_revoke"] is not None else "not revoked",
+                       f"₹{s['cost_inr']:.2f}"])
 
 
 def project(events: list[dict]) -> dict:

@@ -14,9 +14,11 @@
  * @typedef {{client: string, claims_to_be?: string|null, sessions?: number, statements?: Record<string, number>,
  *   failed_logins_after_revoke?: number, cut_by_revoke?: boolean}} Outsider
  * @typedef {{at: string, ts?: number, what: string}} TimelineEntry
+ * @typedef {{human_touches: number, actions: number, model_decisions: number, retries: number, fallbacks: number,
+ *   rollbacks: number, escalations: number, policy_blocks: number, seconds_to_revoke: number|null, cost_inr: number}} Scorecard
  * @typedef {Omit<IncidentSummary, 'outsiders'> & {summary?: string, revoked_at?: number|null, new_key?: string|null,
  *   moved?: string[], scrubbed?: string[], outsiders: Record<string, Outsider>, timeline: TimelineEntry[],
- *   report_markdown: string}} Incident
+ *   report_markdown: string, scorecard?: Scorecard|null}} Incident
  * @typedef {{credential: string, version: number, state: 'current'|'old'|'revoked', in_inventory: boolean}} KeyInUse
  * @typedef {{service: string, ok: boolean, keys: KeyInUse[], errors: string[]}} Service
  * @typedef {{credential: string, owner?: string|null, tier?: string|null, current_key: string,

@@ -55,6 +55,16 @@ CI job prints DATABASE_URL (with the password) into a public build log; seconds 
  → INC-001, severity BREACH, timeline computed from the audit log · on-call paged · owner notified · log scrubbed
 ```
 
+`uv run halflife replay traces/demo-full-story.jsonl` ends with a scorecard per incident, counted in code from the
+audit log; the model never reports its own score. The same numbers are on each incident's page and in the API:
+
+```
+       ci-4471  0 human touches · 12 actions · 12 model decisions · 0 retries · 0 model fallbacks · 0 rollbacks · 0 escalations · 0 policy blocks · revoked in 28 s · ₹0.71
+    ticket-208  0 human touches · 5 actions · 5 model decisions · 0 retries · 0 model fallbacks · 0 rollbacks · 1 escalation · 0 policy blocks · not revoked · ₹0.30
+    ticket-207  0 human touches · 12 actions · 10 model decisions · 1 retry · 0 model fallbacks · 2 rollbacks · 1 escalation · 0 policy blocks · not revoked · ₹0.62
+      chat-733  0 human touches · 14 actions · 9 model decisions · 0 retries · 0 model fallbacks · 0 rollbacks · 1 escalation · 2 policy blocks · not revoked · ₹0.69
+```
+
 ![The incident page: seconds from alert to old key dead, the exposure window with every step marked, the remediation proof read from the audit log, what the outsider did with the key, and the audit chain check](docs/app-incident.png)
 
 It plugs in behind the scanner you already run: `halflife ingest gitleaks-report.json` (or trufflehog's

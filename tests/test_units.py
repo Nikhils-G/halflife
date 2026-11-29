@@ -755,6 +755,8 @@ def test_api_events_audit_policy_trace_and_services(tmp_path, monkeypatch):
     assert all(r["description"] for r in rules.values())
     trace = [json.loads(line) for line in c.get("/v1/incidents/INC-001/trace").text.splitlines()]
     assert [e["type"] for e in trace] == ["trigger", "run.start", "policy.decision", "tool.blocked", "run.finish"]
+    score = c.get("/v1/incidents/INC-001").json()["scorecard"]  # counted from those same records
+    assert (score["policy_blocks"], score["human_touches"], score["actions"]) == (1, 0, 0)
     assert c.get("/v1/services").json() == [{"service": "cron", "ok": False, "keys": [], "errors": ["unreachable: ConnectError"]}]
 
 
@@ -819,3 +821,32 @@ def test_a_paused_public_demo_says_why():
     c = TestClient(create_app({"rt": None}, leak=leak))
     assert c.get("/v1/session").json()["demo_paused"].startswith("Today's demo budget")
     assert c.post("/leak").json()["busy"].startswith("Today's demo budget")
+
+
+def test_scorecard_counts_come_from_the_audit_log():
+    """Expected values were counted independently from the raw trace lines (seq 1-84 and 115-183)."""
+    from pathlib import Path
+
+    from halflife import incidents
+
+    def load(name):
+        return [json.loads(line) for line in (Path(__file__).parents[1] / "traces" / name).read_text().splitlines()]
+
+    runs = incidents.runs(load("demo-full-story.jsonl"))
+    assert [(r[0]["seq"], r[-1]["seq"]) for r in runs] == [(1, 84), (85, 114), (115, 183), (184, 248)]
+    assert incidents.scorecard(runs[0]) == {
+        "human_touches": 0, "actions": 12, "model_decisions": 12, "retries": 0, "fallbacks": 0, "rollbacks": 0,
+        "escalations": 0, "policy_blocks": 0, "seconds_to_revoke": 28, "cost_inr": 0.7136}
+    assert incidents.scorecard(runs[2]) == {  # the cache leak: worker breaks on the new key twice, then a human is asked
+        "human_touches": 0, "actions": 12, "model_decisions": 10, "retries": 1, "fallbacks": 0, "rollbacks": 2,
+        "escalations": 1, "policy_blocks": 0, "seconds_to_revoke": None, "cost_inr": 0.6219}
+    assert incidents.scorecard(runs[3])["policy_blocks"] == 2  # a second rotation refused while the first is open
+    fault = incidents.scorecard(incidents.runs(load("fault-fallback-revoke-blocked.jsonl"))[0])
+    assert (fault["retries"], fault["fallbacks"], fault["policy_blocks"]) == (2, 1, 1)
+    resumed = [incidents.scorecard(r) for r in incidents.runs(load("watch-escalate-queue-resume.jsonl"))]
+    assert sum(s["human_touches"] for s in resumed) == 1
+    touched = next(r for s, r in zip(resumed, incidents.runs(load("watch-escalate-queue-resume.jsonl")))
+                   if s["human_touches"])
+    assert any(e["type"] == "trigger" and e["data"]["message"].startswith("On-call answered")
+               for e in touched)  # counted in the run the answer resumed, not the one that asked
+    assert "0 human touches" in incidents.scorecard_line(incidents.scorecard(runs[0]))

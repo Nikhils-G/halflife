@@ -152,6 +152,7 @@ textarea:focus-visible, input:focus-visible { outline-offset: 0; }
 .proof .row .ic { color: var(--good); } .proof .row.no .ic { color: var(--text-3); } .proof .row.fail .ic { color: var(--critical); }
 .proof .row.no { color: var(--text-3); }
 .facts { display: flex; gap: var(--s5); padding: var(--s3) var(--s2); border-bottom: 1px solid var(--line); }
+.facts.wrap { flex-wrap: wrap; row-gap: var(--s3); }
 .facts b { display: block; font-size: var(--fs-md); font-weight: 600; }
 .facts span { color: var(--text-2); font-size: var(--fs-sm); }
 .timeline .row { grid-template-columns: 68px minmax(0, 1fr); align-items: start; padding-top: var(--s2); padding-bottom: var(--s2); }

@@ -81,8 +81,14 @@ An incident, shortened:
 {"id": "INC-001", "severity": "breach", "credential": "orders-db", "leaked_key": "orders-db@v1",
  "time_to_revoke_s": 30, "proved_dead": true, "outsiders": {"external-1": {"claims_to_be": "worker",
  "statements": {"SELECT orders": 19}, "cut_by_revoke": true}}, "timeline": [{"at": "23:17:42", "what": "alert: ..."}],
- "report_markdown": "# INC-001: ..."}
+ "report_markdown": "# INC-001: ...",
+ "scorecard": {"human_touches": 0, "actions": 12, "model_decisions": 12, "retries": 0, "fallbacks": 0, "rollbacks": 0,
+               "escalations": 0, "policy_blocks": 0, "seconds_to_revoke": 28, "cost_inr": 0.7136}}
 ```
+
+`scorecard` is counted in code from the incident's audit records, never reported by the model: actions taken,
+model decisions, human touches, retries (model calls and second rolls), model fallbacks, automatic rollbacks,
+escalations, policy blocks, seconds to revoke and model cost.
 
 ## Act
 
