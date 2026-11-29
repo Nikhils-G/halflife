@@ -47,3 +47,28 @@ audit file name.
 [15:53:05]   session 2: runs started=0  watch.budget_exhausted events=1
 [15:53:05] == done
 ```
+
+## On the live demo itself, after deploying commit `3bd3daf` (Sun 29 Nov 2026, 16:10 IST)
+
+```
+== visitor Stop on the live site
+POST /v1/stop (X-Halflife-Client, no token) -> 401
+{"public":true,"can_stop":false,"can_answer":false,"can_leak":true,"needs_token":false,"demo_busy":false,"demo_paused":null}
+== 10 rapid Leak presses on the live site
+      9 {"busy":"The agent is still on the last incident. Watch it under Activity, then leak another."}
+      1 {"injected":"gitleaks"}
+== on the box (read-only)
+/halflife-worker-1 mem_bytes=167772160 nano_cpus=500000000 pids=64
+/halflife-cron-1 mem_bytes=167772160 nano_cpus=500000000 pids=64
+/halflife-storefront-1 mem_bytes=167772160 nano_cpus=500000000 pids=64
+/halflife-postgres-1 mem_bytes=402653184 nano_cpus=1000000000 pids=128
+/halflife-valkey-1 mem_bytes=100663296 nano_cpus=500000000 pids=64
+halflife-worker-1 46.77MiB / 160MiB
+halflife-cron-1 46.57MiB / 160MiB
+halflife-storefront-1 46.88MiB / 160MiB
+halflife-postgres-1 31.15MiB / 384MiB
+halflife-valkey-1 3.492MiB / 96MiB
+watcher pid 2231900: HALFLIFE_DAILY_BUDGET_INR=100
+ActiveState=active
+Restart=on-failure
+```
